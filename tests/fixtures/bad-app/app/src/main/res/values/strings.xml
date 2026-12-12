@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bad App</string>
+    <string name="sign_in">Sign in</string>
+    <string name="subscribe">Subscribe to Premium</string>
+    <string name="kids">Kids mode</string>
+    <string name="pay">https://buy.stripe.com/test_123</string>
+</resources>

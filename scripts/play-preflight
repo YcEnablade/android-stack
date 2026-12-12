@@ -1,0 +1,1268 @@
+#!/usr/bin/env python3
+"""android-stack Play 上架预检工具。
+
+用法：
+    play-preflight <project-dir> [--json] [--strict] [--metadata DIR]
+                   [--ignore ID,ID] [--rules PATH]
+
+只读扫描一个 Android 工程（原生 / Expo / Flutter），对照
+rules/play-preflight-rules.json 里的 30 条规则输出发现项。
+
+退出码：
+    0  没有任何 findings
+    1  存在 findings（含 CRITICAL；非 strict 时同样返回 1）
+    2  仅在 --strict 下存在 HIGH 时返回
+    3  参数错误或内部异常
+
+不依赖任何第三方库，不执行工程里的任何代码。
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# 常量
+# ---------------------------------------------------------------------------
+
+DEFAULT_RULES_PATH = Path(__file__).resolve().parent.parent / "rules" / "play-preflight-rules.json"
+
+SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+
+EXCLUDED_DIR_NAMES = {
+    "build",
+    ".gradle",
+    "node_modules",
+    ".git",
+    ".idea",
+    ".kotlin",
+    "out",
+    "dist",
+    ".dart_tool",
+    "Pods",
+}
+
+TEXT_EXTENSIONS = {
+    ".xml", ".gradle", ".kts", ".json", ".js", ".jsx", ".ts", ".tsx", ".mjs",
+    ".cjs", ".kt", ".kts", ".java", ".dart", ".yaml", ".yml", ".properties",
+    ".toml", ".txt", ".md", ".html", ".htm", ".pro", ".cfg", ".ini", ".plist",
+    ".swift", ".m", ".mm", ".h", ".cpp", ".c", ".gradle",
+}
+
+TEXT_FILE_NAMES = {
+    "build.gradle", "settings.gradle", "gradle.properties", "pubspec.yaml",
+    "app.json", "app.config.js", "app.config.ts", "key.properties", "Podfile",
+}
+
+MAX_TEXT_BYTES = 1_500_000
+
+# 敏感/高危权限（PLAY-M05）
+DANGEROUS_PERMISSIONS = (
+    "SEND_SMS",
+    "RECEIVE_SMS",
+    "READ_SMS",
+    "RECEIVE_MMS",
+    "CALL_PHONE",
+    "READ_CALL_LOG",
+    "WRITE_CALL_LOG",
+    "READ_PHONE_STATE",
+    "READ_PHONE_NUMBERS",
+    "ANSWER_PHONE_CALLS",
+    "READ_CONTACTS",
+    "WRITE_CONTACTS",
+    "BODY_SENSORS",
+)
+
+STORAGE_PERMISSIONS = (
+    "MANAGE_EXTERNAL_STORAGE",
+    "WRITE_EXTERNAL_STORAGE",
+    "READ_EXTERNAL_STORAGE",
+)
+
+EXACT_ALARM_PERMISSIONS = ("SCHEDULE_EXACT_ALARM", "USE_EXACT_ALARM")
+
+ANALYTICS_SDK_HINTS = (
+    "firebase-analytics",
+    "firebase-crashlytics",
+    "com.google.firebase",
+    "com.google.android.gms:play-services-measurement",
+    "segment",
+    "amplitude",
+    "sentry",
+    "mixpanel",
+    "appsflyer",
+    "adjust",
+)
+
+ADS_SDK_HINTS = (
+    "admob",
+    "play-services-ads",
+    "applovin",
+    "ironsource",
+    "unity-ads",
+    "facebook-ads",
+    "audience-network",
+)
+
+PAYWALL_RE = re.compile(
+    r"(subscribe|subscription|premium|paywall|in-app\s+purchase|restore\s+purchases?|"
+    r"订阅|内购|付费墙|会员专享)",
+    re.IGNORECASE,
+)
+ACCOUNT_RE = re.compile(r"(sign[\s-]?in|log[\s-]?in|账号|账户|\baccount\b)", re.IGNORECASE)
+ACCOUNT_DELETE_RE = re.compile(
+    r"(delete[\s_-]?account|account[\s_-]?delet|注销账号|删除账号)", re.IGNORECASE
+)
+FAMILIES_CONTENT_RE = re.compile(r"(\bkids?\b|\bchildren\b|\bfamily\b|\bfamilies\b|儿童|亲子)", re.IGNORECASE)
+FAMILIES_CONFIG_RE = re.compile(r"(families|targetAudience|isFamily|kidsPolicy)", re.IGNORECASE)
+EXTERNAL_PAY_RE = re.compile(
+    r"(buy\.stripe\.com|checkout\.stripe\.com|stripe\.com|paypal\.com|razorpay|"
+    r"lemonsqueezy|paddle\.com)",
+    re.IGNORECASE,
+)
+
+SECRET_PATTERNS = (
+    ("AWS Access Key", re.compile(r"AKIA[0-9A-Z]{16}")),
+    ("OpenAI/通用 sk- token", re.compile(r"sk-[A-Za-z0-9_-]{20,}")),
+    ("Google API Key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    (
+        "疑似硬编码 token",
+        re.compile(
+            r"""(?i)(api[_-]?key|secret|token|passwd|password)\s*[:=]\s*["']([A-Za-z0-9_\-]{20,})["']"""
+        ),
+    ),
+)
+
+
+# ---------------------------------------------------------------------------
+# 异常与输出
+# ---------------------------------------------------------------------------
+
+
+class AppError(Exception):
+    """参数或内部错误。"""
+
+
+class Finding:
+    """一条预检发现。"""
+
+    __slots__ = ("id", "severity", "file", "line", "message", "fix")
+
+    def __init__(self, rule_id, severity, file, line, message, fix):
+        self.id = rule_id
+        self.severity = severity
+        self.file = file or "."
+        self.line = int(line or 1)
+        self.message = message
+        self.fix = fix
+
+    def as_dict(self):
+        return {
+            "id": self.id,
+            "severity": self.severity,
+            "file": self.file,
+            "line": self.line,
+            "message": self.message,
+            "fix": self.fix,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 文件收集与上下文
+# ---------------------------------------------------------------------------
+
+
+def _is_excluded_dir(name):
+    """判断目录是否应跳过（含 test / androidTest）。"""
+    low = name.lower()
+    if name in EXCLUDED_DIR_NAMES or low in {d.lower() for d in EXCLUDED_DIR_NAMES}:
+        return True
+    if low.startswith("test") or "androidtest" in low:
+        return True
+    return False
+
+
+def _rel_posix(path, root):
+    return Path(path).resolve().relative_to(root).as_posix()
+
+
+def _read_text(path):
+    """读取文本文件；非文本或过大返回 None。"""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    if size > MAX_TEXT_BYTES:
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:4096]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("utf-8", "replace")
+
+
+def line_of(text, index):
+    """把字符偏移量换成 1-based 行号。"""
+    return text.count("\n", 0, max(0, index)) + 1
+
+
+def find_line(text, pattern, flags=0):
+    """在文本中搜索正则，返回首次命中行号或 None。"""
+    match = re.search(pattern, text, flags)
+    if not match:
+        return None
+    return line_of(text, match.start())
+
+
+def discover_metadata_locales(metadata_dir):
+    """把用户给的 metadata 目录归一化成 locale 目录列表（fastlane 结构）。"""
+    base = Path(metadata_dir)
+    if not base.exists():
+        return []
+    candidates = []
+    if (base / "android").is_dir():
+        candidates.append(base / "android")
+    candidates.append(base)
+    locales = []
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        # candidate 自身就是一个 locale 目录
+        if any((candidate / n).is_file() for n in ("title.txt", "short_description.txt", "full_description.txt")):
+            locales.append(candidate)
+            continue
+        for child in sorted(candidate.iterdir()):
+            if not child.is_dir():
+                continue
+            if any((child / n).is_file() for n in ("title.txt", "short_description.txt", "full_description.txt")) or (
+                child / "changelogs"
+            ).is_dir() or (child / "images").is_dir():
+                locales.append(child)
+    # 去重并保持顺序
+    seen = set()
+    result = []
+    for loc in locales:
+        key = str(loc.resolve())
+        if key not in seen:
+            seen.add(key)
+            result.append(loc)
+    return result
+
+
+class Context:
+    """一次扫描的全部只读状态。"""
+
+    def __init__(self, root, config, metadata_dir=None):
+        self.root = Path(root).resolve()
+        self.config = config or {}
+        self.explicit_metadata = Path(metadata_dir).resolve() if metadata_dir else None
+        self.files = []          # 相对路径（posix）
+        self.texts = {}          # 相对路径 -> 文本
+        self.inline_ignores = {}  # 相对路径 -> {行号: set(id) 或 {"*"}}
+        self._collect()
+        self._parse()
+
+    # -- 收集 ---------------------------------------------------------------
+    def _is_config_excluded(self, rel):
+        for pattern in self.config.get("exclude", []) or []:
+            if fnmatch.fnmatch(rel, pattern) or fnmatch.fnmatch(Path(rel).name, pattern):
+                return True
+        return False
+
+    def _collect(self):
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(d for d in dirnames if not _is_excluded_dir(d))
+            for name in sorted(filenames):
+                full = Path(dirpath) / name
+                rel = _rel_posix(full, self.root)
+                if self._is_config_excluded(rel):
+                    continue
+                self.files.append(rel)
+                suffix = full.suffix.lower()
+                if suffix in TEXT_EXTENSIONS or name in TEXT_FILE_NAMES:
+                    text = _read_text(full)
+                    if text is not None:
+                        self.texts[rel] = text
+                        self.inline_ignores[rel] = _parse_inline_ignores(text)
+
+    # -- 解析工程信息 -------------------------------------------------------
+    def _parse(self):
+        self.manifest_files = [f for f in self.texts if f.endswith("AndroidManifest.xml")]
+        self.manifests = sorted(
+            self.manifest_files,
+            key=lambda p: (0 if "/src/main/" in p else 1, len(p)),
+        )
+        self.primary_manifest = self.manifests[0] if self.manifests else None
+
+        self.gradle_files = [
+            f for f in self.texts if Path(f).name in ("build.gradle", "build.gradle.kts")
+        ]
+        self.gradles = sorted(
+            self.gradle_files,
+            key=lambda p: (0 if "/app/" in p or p.startswith("app/") else 1, len(p)),
+        )
+
+        self._parse_expo()
+        self._parse_flutter()
+        self._parse_gradle()
+        self._parse_manifest()
+        self._parse_package()
+        self.metadata_locales = discover_metadata_locales(self.explicit_metadata) if self.explicit_metadata else (
+            self._auto_metadata()
+        )
+
+    # Expo
+    def _parse_expo(self):
+        self.expo = None
+        self.expo_file = None
+        for rel in ("app.json", "app.config.js", "app.config.ts"):
+            if rel in self.texts:
+                self.expo_file = rel
+                break
+        if not self.expo_file:
+            return
+        text = self.texts[self.expo_file]
+        data = None
+        if self.expo_file == "app.json":
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError):
+                data = None
+        if isinstance(data, dict):
+            expo = data.get("expo", data)
+            if isinstance(expo, dict):
+                self.expo = expo
+        else:
+            # app.config.js：无法求值，用正则尽量提取
+            expo = {}
+            m = re.search(r"targetSdkVersion\s*:\s*(\d+)", text)
+            if m:
+                expo.setdefault("android", {})["targetSdkVersion"] = int(m.group(1))
+            m = re.search(r"versionCode\s*:\s*(\d+)", text)
+            if m:
+                expo.setdefault("android", {})["versionCode"] = int(m.group(1))
+            m = re.search(r"usesCleartextTraffic\s*:\s*true", text)
+            if m:
+                expo.setdefault("android", {})["usesCleartextTraffic"] = True
+            m = re.search(r"permissions\s*:\s*\[([^\]]*)\]", text, re.S)
+            if m:
+                perms = re.findall(r"[\"']([^\"']+)[\"']", m.group(1))
+                expo.setdefault("android", {})["permissions"] = perms
+            if expo:
+                self.expo = expo
+        if self.expo is not None:
+            self.expo_text = text
+
+    # Flutter
+    def _parse_flutter(self):
+        self.flutter_pubspec = None
+        self.flutter_version_code = None
+        text = self.texts.get("pubspec.yaml")
+        if text is None:
+            return
+        self.flutter_pubspec = text
+        m = re.search(r"^version:\s*[\"']?([^\"'\s]+)", text, re.M)
+        if m:
+            version = m.group(1)
+            if "+" in version:
+                try:
+                    self.flutter_version_code = int(version.rsplit("+", 1)[1])
+                except ValueError:
+                    self.flutter_version_code = None
+
+    # Gradle
+    def _parse_gradle(self):
+        self.target_sdk = None
+        self.target_sdk_file = None
+        self.target_sdk_line = 1
+        self.version_code = None
+        self.version_code_file = None
+        self.version_code_line = 1
+        self.abi_filter_text = None
+        self.abi_filter_file = None
+        self.abi_filter_line = 1
+        self.minify_enabled = None
+        self.minify_file = None
+        self.minify_line = 1
+        self.has_bundle = False
+        self.debuggable_gradle = False
+
+        for rel in self.gradles:
+            text = self.texts[rel]
+            if self.target_sdk is None:
+                m = re.search(r"targetSdk(?:Version)?\s*[=:]?\s*(\d+)", text)
+                if m:
+                    self.target_sdk = int(m.group(1))
+                    self.target_sdk_file = rel
+                    self.target_sdk_line = line_of(text, m.start())
+            if self.version_code is None:
+                m = re.search(r"versionCode\s*[=:]?\s*(\d+)", text)
+                if m:
+                    self.version_code = int(m.group(1))
+                    self.version_code_file = rel
+                    self.version_code_line = line_of(text, m.start())
+            if self.abi_filter_text is None:
+                m = re.search(r"abiFilters\s*(?:\(|\{)?\s*([^)\n}]*)", text)
+                if m:
+                    self.abi_filter_text = m.group(1)
+                    self.abi_filter_file = rel
+                    self.abi_filter_line = line_of(text, m.start())
+            if re.search(r"(?:isMinifyEnabled|minifyEnabled)\s*[=:]?\s*true", text):
+                self.minify_enabled = True
+                self.minify_file = rel
+                self.minify_line = find_line(text, r"(?:isMinifyEnabled|minifyEnabled)\s*[=:]?\s*true") or 1
+            if re.search(r"(?i)(bundleRelease|bundle\s*[{(])", text):
+                self.has_bundle = True
+            if re.search(r"debuggable\s*[=:]?\s*true", text):
+                self.debuggable_gradle = True
+
+        if self.target_sdk is None and self.expo:
+            android = self.expo.get("android") or {}
+            if isinstance(android, dict) and isinstance(android.get("targetSdkVersion"), int):
+                self.target_sdk = android["targetSdkVersion"]
+                self.target_sdk_file = self.expo_file
+                self.target_sdk_line = 1
+        if self.version_code is None and self.expo:
+            android = self.expo.get("android") or {}
+            if isinstance(android, dict) and isinstance(android.get("versionCode"), int):
+                self.version_code = android["versionCode"]
+                self.version_code_file = self.expo_file
+                self.version_code_line = 1
+        if self.version_code is None and self.flutter_version_code is not None:
+            self.version_code = self.flutter_version_code
+            self.version_code_file = "pubspec.yaml"
+            self.version_code_line = find_line(self.texts["pubspec.yaml"], r"^version:") or 1
+
+    # Manifest
+    def _parse_manifest(self):
+        self.permissions = []       # (name, file, line)
+        self.exported_components = []  # (tag, name, file, line)
+        self.manifest_cleartext = None
+        self.allow_backup = None
+        self.debuggable_manifest = False
+        self.fgs_permission = False
+        self.component_tags = []     # (tag, file, line, attrs, bounds)
+
+        for rel in self.manifests:
+            text = self.texts[rel]
+            for m in re.finditer(r"<uses-permission[^>]*android:name\s*=\s*[\"']([^\"']+)[\"'][^>]*>", text):
+                name = m.group(1)
+                self.permissions.append((normalize_permission(name), rel, line_of(text, m.start())))
+                if name.endswith("FOREGROUND_SERVICE"):
+                    self.fgs_permission = True
+            for m in re.finditer(r"<application\b[\s\S]*?>", text):
+                chunk = m.group(0)
+                line = line_of(text, m.start())
+                if re.search(r"android:usesCleartextTraffic\s*=\s*[\"']true[\"']", chunk):
+                    self.manifest_cleartext = (rel, line)
+                m2 = re.search(r"android:allowBackup\s*=\s*[\"'](\w+)[\"']", chunk)
+                if m2:
+                    self.allow_backup = (m2.group(1) == "true", rel, line, "dataExtractionRules" in chunk or "fullBackupContent" in chunk)
+                if re.search(r"android:debuggable\s*=\s*[\"']true[\"']", chunk):
+                    self.debuggable_manifest = True
+            for m in re.finditer(r"<(activity|activity-alias|service|receiver|provider)\b([\s\S]*?)>", text):
+                tag = m.group(1)
+                attrs = m.group(2)
+                line = line_of(text, m.start())
+                name_m = re.search(r"android:name\s*=\s*[\"']([^\"']+)[\"']", attrs)
+                comp_name = name_m.group(1) if name_m else "?"
+                self.component_tags.append((tag, rel, line, attrs))
+                exported_true = bool(re.search(r"android:exported\s*=\s*[\"']true[\"']", attrs))
+                has_permission = bool(re.search(r"android:permission\s*=\s*[\"']", attrs))
+                if exported_true and not has_permission:
+                    self.exported_components.append((tag, comp_name, rel, line))
+
+        # Expo 补充权限与 debug 状态
+        if self.expo:
+            android = self.expo.get("android") or {}
+            if isinstance(android, dict):
+                perms = android.get("permissions") or []
+                if isinstance(perms, list):
+                    for perm in perms:
+                        if isinstance(perm, str):
+                            self.permissions.append((normalize_permission(perm), self.expo_file, 1))
+                            if perm.endswith("FOREGROUND_SERVICE"):
+                                self.fgs_permission = True
+                if android.get("usesCleartextTraffic") is True:
+                    self.manifest_cleartext = (self.expo_file, 1)
+                if isinstance(android.get("allowBackup"), bool) and android["allowBackup"]:
+                    self.allow_backup = (True, self.expo_file, 1,
+                                         bool(android.get("dataExtractionRules") or android.get("fullBackupContent")))
+            debug = self.expo.get("debuggable") or (android.get("debuggable") if isinstance(android, dict) else None)
+            if debug is True:
+                self.debuggable_manifest = True
+
+        self.permission_names = {p[0] for p in self.permissions}
+
+    # 包名（applicationId / manifest package / Expo android.package）
+    def _parse_package(self):
+        self.package_name = None
+        self.package_file = None
+        self.package_line = 1
+        for rel in self.gradles:
+            text = self.texts[rel]
+            m = re.search(r"applicationId\s*[=:]?\s*[\"']([A-Za-z0-9_.]+)[\"']", text)
+            if m:
+                self.package_name = m.group(1)
+                self.package_file = rel
+                self.package_line = line_of(text, m.start())
+                return
+        for rel in self.manifests:
+            text = self.texts[rel]
+            m = re.search(r"<manifest\b[^>]*\bpackage\s*=\s*[\"']([A-Za-z0-9_.]+)[\"']", text)
+            if m:
+                self.package_name = m.group(1)
+                self.package_file = rel
+                self.package_line = line_of(text, m.start())
+                return
+        if self.expo:
+            android = self.expo.get("android") or {}
+            if isinstance(android, dict) and isinstance(android.get("package"), str):
+                self.package_name = android["package"]
+                self.package_file = self.expo_file
+                self.package_line = 1
+
+    def _auto_metadata(self):
+        """在工程内自动找 fastlane 元数据目录。"""
+        found = []
+        for rel in self.files:
+            parts = rel.split("/")
+            if "metadata" in parts and "android" in parts:
+                idx = parts.index("android")
+                candidate = self.root.joinpath(*parts[: idx + 2])
+                if candidate.is_dir() and candidate not in found:
+                    found.append(candidate)
+        locales = []
+        for base in found:
+            locales.extend(discover_metadata_locales(base))
+        return locales
+
+
+def normalize_permission(name):
+    """把 CAMERA 之类短名归一成 android.permission.CAMERA。"""
+    if not name:
+        return ""
+    if name.startswith("android.permission.") or "." in name:
+        return name
+    return "android.permission." + name
+
+
+def _parse_inline_ignores(text):
+    """解析源码里的 play-preflight-ignore 注释。
+
+    支持 `// play-preflight-ignore: PLAY-M01`、`# play-preflight-ignore`
+    （不带 id 表示忽略该行全部规则），并作用于本行与下一行。
+    """
+    table = {}
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if "play-preflight-ignore" not in line:
+            continue
+        ids = set(re.findall(r"PLAY-[A-Z]\d{2}", line))
+        entry = ids if ids else {"*"}
+        table.setdefault(lineno, set()).update(entry)
+        table.setdefault(lineno + 1, set()).update(entry)
+    return table
+
+
+# ---------------------------------------------------------------------------
+# 规则检测器
+# ---------------------------------------------------------------------------
+
+
+def detect_gradle_target_sdk(ctx):
+    if ctx.target_sdk is None:
+        return []
+    if ctx.target_sdk < 36:
+        return [(f"targetSdk={ctx.target_sdk}，低于 Play 当前要求（2026-08-31 起新应用/更新需 ≥36）", ctx.target_sdk_file, ctx.target_sdk_line)]
+    return []
+
+
+def detect_gradle_bundle(ctx):
+    if ctx.expo:
+        return []
+    if not ctx.gradles:
+        return []
+    if ctx.has_bundle:
+        return []
+    return [("构建脚本里没有 App Bundle 配置（bundle / bundleRelease）", ctx.gradles[0], 1)]
+
+
+def detect_gradle_abi(ctx):
+    if not ctx.abi_filter_text:
+        return []
+    text = ctx.abi_filter_text.lower()
+    has_64 = "arm64" in text or "x86_64" in text
+    only_v7a = "armeabi-v7a" in text and not has_64
+    if only_v7a:
+        return [("abiFilters 只保留 32 位 armeabi-v7a，缺少 64 位 ABI", ctx.abi_filter_file, ctx.abi_filter_line)]
+    return []
+
+
+def detect_gradle_version_code(ctx):
+    if ctx.version_code is None:
+        if ctx.gradles:
+            return [("没有找到 versionCode", ctx.gradles[0], 1)]
+        return []
+    if ctx.version_code <= 0:
+        return [(f"versionCode={ctx.version_code}，不是正整数", ctx.version_code_file, ctx.version_code_line)]
+    return []
+
+
+def detect_manifest_debuggable(ctx):
+    if ctx.debuggable_manifest or ctx.debuggable_gradle:
+        file = ctx.primary_manifest or (ctx.gradles[0] if ctx.gradles else ".")
+        line = 1
+        if ctx.primary_manifest:
+            line = find_line(ctx.texts[ctx.primary_manifest], r"debuggable\s*=\s*[\"']true") or 1
+        elif ctx.gradles:
+            line = find_line(ctx.texts[ctx.gradles[0]], r"debuggable\s*[=:]?\s*true") or 1
+        return [("release 构建可调试（debuggable=true / testOnly）", file, line)]
+    return []
+
+
+def detect_repo_secret_files(ctx):
+    findings = []
+    for rel in ctx.files:
+        name = Path(rel).name
+        low = name.lower()
+        if low.endswith((".jks", ".keystore", ".p12", ".pfx")) or low == "key.properties":
+            findings.append((f"签名材料 {name} 疑似随仓库分发", rel, 1))
+    return findings
+
+
+def detect_repo_hardcoded_secret(ctx):
+    findings = []
+    for rel, text in ctx.texts.items():
+        for label, pattern in SECRET_PATTERNS:
+            for match in pattern.finditer(text):
+                line = line_of(text, match.start())
+                snippet = match.group(0)
+                if len(snippet) > 16:
+                    snippet = snippet[:6] + "…" + snippet[-4:]
+                findings.append((f"疑似硬编码密钥（{label}）：{snippet}", rel, line))
+                break  # 同一文件同一模式只报第一条，避免刷屏
+    return findings
+
+
+PLACEHOLDER_PACKAGE_PREFIXES = (
+    "com.example",
+    "com.mycompany",
+    "com.package",
+    "com.test",
+    "com.android.sample",
+    "org.example",
+)
+
+
+def detect_repo_placeholder_package(ctx):
+    """applicationId/package 仍是占位包名。"""
+    if not ctx.package_name:
+        return []
+    low = ctx.package_name.lower()
+    for prefix in PLACEHOLDER_PACKAGE_PREFIXES:
+        if low == prefix or low.startswith(prefix + "."):
+            return [(
+                f"包名 {ctx.package_name} 是占位包名（{prefix}.*），Play 拒绝上架且包名不可更改",
+                ctx.package_file or ".",
+                ctx.package_line,
+            )]
+    return []
+
+
+def detect_manifest_cleartext(ctx):
+    if ctx.manifest_cleartext:
+        rel, line = ctx.manifest_cleartext
+        return [("允许明文 HTTP 流量（usesCleartextTraffic=true）", rel, line)]
+    return []
+
+
+def detect_manifest_exported(ctx):
+    findings = []
+    for tag, name, rel, line in ctx.exported_components:
+        findings.append((f"<{tag}> {name} 导出但没有 android:permission 保护", rel, line))
+    return findings
+
+
+def detect_manifest_allow_backup(ctx):
+    if not ctx.allow_backup:
+        return []
+    enabled, rel, line, scoped = ctx.allow_backup
+    if enabled and not scoped:
+        return [("allowBackup=true 且未用 dataExtractionRules / fullBackupContent 限定范围", rel, line)]
+    return []
+
+
+def detect_manifest_query_all_packages(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        if name.endswith("QUERY_ALL_PACKAGES"):
+            findings.append(("声明了 QUERY_ALL_PACKAGES，Play 审核严格", rel, line))
+    return findings
+
+
+def detect_manifest_dangerous_permissions(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        short = name.rsplit(".", 1)[-1]
+        if short in DANGEROUS_PERMISSIONS:
+            findings.append((f"高危权限 {short} 缺少用途说明", rel, line))
+    return findings
+
+
+def detect_manifest_background_location(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        if name.endswith("ACCESS_BACKGROUND_LOCATION"):
+            findings.append(("请求 ACCESS_BACKGROUND_LOCATION，需要单独审核与显著告知", rel, line))
+    return findings
+
+
+def detect_manifest_post_notifications(ctx):
+    if ctx.target_sdk is None or ctx.target_sdk < 33:
+        return []
+    if not ctx.primary_manifest:
+        return []
+    if any(name.endswith("POST_NOTIFICATIONS") for name in ctx.permission_names):
+        return []
+    return [("targetSdk ≥33 但未声明 POST_NOTIFICATIONS", ctx.primary_manifest, 1)]
+
+
+def detect_manifest_foreground_service_type(ctx):
+    if ctx.target_sdk is None or ctx.target_sdk < 34:
+        return []
+    if not ctx.fgs_permission:
+        return []
+    findings = []
+    for tag, rel, line, attrs in ctx.component_tags:
+        if tag != "service":
+            continue
+        if "foregroundServiceType" not in attrs:
+            name_m = re.search(r"android:name\s*=\s*[\"']([^\"']+)[\"']", attrs)
+            name = name_m.group(1) if name_m else "?"
+            findings.append((f"前台服务 {name} 未声明 android:foregroundServiceType", rel, line))
+    return findings
+
+
+def detect_manifest_exact_alarm(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        short = name.rsplit(".", 1)[-1]
+        if short in EXACT_ALARM_PERMISSIONS:
+            findings.append((f"使用精确闹钟权限 {short}", rel, line))
+    return findings
+
+
+def detect_manifest_storage_permissions(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        short = name.rsplit(".", 1)[-1]
+        if short in STORAGE_PERMISSIONS:
+            findings.append((f"使用过时/宽泛的存储权限 {short}", rel, line))
+    return findings
+
+
+def _has_privacy_policy(ctx):
+    for rel in ctx.files:
+        if Path(rel).name.lower().startswith("privacy"):
+            return True
+    for text in ctx.texts.values():
+        if re.search(r"https?://[^\s\"'<>]*privacy", text, re.IGNORECASE):
+            return True
+    return False
+
+
+def detect_compliance_privacy_policy(ctx):
+    if _has_privacy_policy(ctx):
+        return []
+    return [("找不到隐私政策链接或文件", ".", 1)]
+
+
+def _text_blob(ctx):
+    return "\n".join(ctx.texts.values())
+
+
+def detect_compliance_data_safety(ctx):
+    blob = _text_blob(ctx).lower()
+    has_analytics = any(hint.lower() in blob for hint in ANALYTICS_SDK_HINTS)
+    if not has_analytics:
+        return []
+    if "data safety" in blob or "data-safety" in blob or "data_safety" in blob:
+        return []
+    return [("集成了统计/崩溃 SDK，但找不到 Data safety 说明", ".", 1)]
+
+
+def detect_compliance_ad_id(ctx):
+    findings = []
+    for name, rel, line in ctx.permissions:
+        if name.endswith("AD_ID"):
+            findings.append(("使用广告 ID 权限，Data safety 必须声明", rel, line))
+    return findings
+
+
+def detect_compliance_account_deletion(ctx):
+    blob = _text_blob(ctx)
+    if not ACCOUNT_RE.search(blob):
+        return []
+    if ACCOUNT_DELETE_RE.search(blob):
+        return []
+    return [("有账号/登录功能但找不到账号删除入口", ".", 1)]
+
+
+def detect_compliance_families(ctx):
+    blob = _text_blob(ctx)
+    if not FAMILIES_CONTENT_RE.search(blob):
+        return []
+    if FAMILIES_CONFIG_RE.search(blob):
+        return []
+    return [("内容可能面向儿童，但找不到 Families / 目标受众配置", ".", 1)]
+
+
+def detect_compliance_content_rating(ctx):
+    blob = _text_blob(ctx).lower()
+    has_ads = any(hint in blob for hint in ADS_SDK_HINTS)
+    if not has_ads:
+        return []
+    if "iarc" in blob or "content rating" in blob or "content-rating" in blob:
+        return []
+    return [("应用含广告 SDK，但找不到内容分级/广告声明材料", ".", 1)]
+
+
+def detect_payment_external_checkout(ctx):
+    blob = _text_blob(ctx)
+    match = EXTERNAL_PAY_RE.search(blob)
+    if not match:
+        return []
+    return [(f"疑似导流到 Play Billing 之外支付（{match.group(0)}）", ".", 1)]
+
+
+def detect_payment_billing_missing(ctx):
+    blob = _text_blob(ctx)
+    if not PAYWALL_RE.search(blob):
+        return []
+    grads = "\n".join(ctx.texts.get(g, "") for g in ctx.gradles)
+    if "billingclient" in grads.lower():
+        return []
+    return [("存在订阅/内购文案，但没有 com.android.billingclient 依赖", ".", 1)]
+
+
+def detect_payment_paywall_disclosure(ctx):
+    blob = _text_blob(ctx)
+    if not PAYWALL_RE.search(blob):
+        return []
+    low = blob.lower()
+    if "restore" in low or "恢复购买" in blob:
+        return []
+    if "terms" in low or "服务条款" in blob:
+        return []
+    return [("付费墙缺少「恢复购买」或服务条款链接", ".", 1)]
+
+
+def _read_text_file(path):
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def detect_metadata_text_length(ctx):
+    findings = []
+    for locale in ctx.metadata_locales:
+        limits = {
+            "title.txt": (30, "标题"),
+            "short_description.txt": (80, "简短描述"),
+            "full_description.txt": (4000, "完整描述"),
+        }
+        for filename, (limit, label) in limits.items():
+            path = locale / filename
+            if not path.is_file():
+                continue
+            text = _read_text_file(path).strip()
+            if len(text) > limit:
+                rel = _rel_posix(path, ctx.root) if str(path).startswith(str(ctx.root)) else str(path)
+                findings.append((f"{label} {len(text)} 字符，超过 {limit} 字符上限", rel, 1))
+        changelog_dir = locale / "changelogs"
+        if changelog_dir.is_dir():
+            for changelog in sorted(changelog_dir.glob("*.txt")):
+                text = _read_text_file(changelog).strip()
+                if len(text) > 500:
+                    rel = _rel_posix(changelog, ctx.root) if str(changelog).startswith(str(ctx.root)) else str(changelog)
+                    findings.append((f"What's new {len(text)} 字符，超过 500 字符上限", rel, 1))
+    return findings
+
+
+def image_dimensions(path):
+    """读取 PNG/JPEG/SVG 的尺寸与 alpha 标记，失败返回 None。
+
+    返回 (width, height, has_alpha or None)。
+    """
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 26:
+        import struct
+
+        width = struct.unpack(">I", data[16:20])[0]
+        height = struct.unpack(">I", data[20:24])[0]
+        color_type = data[25]
+        has_alpha = color_type in (4, 6)
+        if not has_alpha and b"tRNS" in data[:4096]:
+            has_alpha = True
+        return width, height, has_alpha
+    if data[:2] == b"\xff\xd8":
+        import struct
+
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                i += 2
+                continue
+            if i + 4 > len(data):
+                break
+            seglen = struct.unpack(">H", data[i + 2:i + 4])[0]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                height, width = struct.unpack(">HH", data[i + 5:i + 9])
+                return width, height, False
+            if seglen < 2:
+                break
+            i += 2 + seglen
+        return None
+    head = data[:4096].decode("utf-8", "ignore")
+    if "<svg" in head:
+        m = re.search(r"\bwidth\s*=\s*[\"']([\d.]+)(?:px)?[\"']", head)
+        n = re.search(r"\bheight\s*=\s*[\"']([\d.]+)(?:px)?[\"']", head)
+        if m and n:
+            return int(float(m.group(1))), int(float(n.group(1))), None
+        vb = re.search(r"viewBox\s*=\s*[\"']([\d.\s-]+)[\"']", head)
+        if vb:
+            parts = vb.group(1).split()
+            if len(parts) == 4:
+                return int(float(parts[2])), int(float(parts[3])), None
+    return None
+
+
+def detect_metadata_assets(ctx):
+    findings = []
+    for locale in ctx.metadata_locales:
+        images = locale / "images"
+        if not images.is_dir():
+            continue
+        icon_files = sorted(images.glob("icon.*"))
+        for icon in icon_files:
+            info = image_dimensions(icon)
+            if not info:
+                continue
+            width, height, alpha = info
+            if (width, height) != (512, 512):
+                findings.append((f"图标 {width}×{height}，应为 512×512", _safe_rel(icon, ctx.root), 1))
+            if alpha:
+                findings.append(("图标带透明通道，Play 要求不透明", _safe_rel(icon, ctx.root), 1))
+        for feature in sorted(images.glob("featureGraphic.*")):
+            info = image_dimensions(feature)
+            if info and (info[0], info[1]) != (1024, 500):
+                findings.append(
+                    (f"Feature graphic {info[0]}×{info[1]}，应为 1024×500", _safe_rel(feature, ctx.root), 1)
+                )
+        shot_dirs = [images / "phoneScreenshots"]
+        shots = []
+        for shot_dir in shot_dirs:
+            if shot_dir.is_dir():
+                shots.extend(sorted(p for p in shot_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")))
+        if shots and len(shots) < 2:
+            findings.append(("手机截图少于 2 张", _safe_rel(images / "phoneScreenshots", ctx.root), 1))
+        for shot in shots:
+            info = image_dimensions(shot)
+            if not info:
+                continue
+            width, height, alpha = info
+            short, long = sorted((width, height))
+            if short < 320 or long > 3840:
+                findings.append((f"截图 {width}×{height} 尺寸越界（短边需 ≥320、长边 ≤3840）", _safe_rel(shot, ctx.root), 1))
+            elif long and not (9 / 16 - 0.001 <= short / long <= 16 / 9 + 0.001):
+                findings.append((f"截图 {width}×{height} 长宽比不在 16:9–9:16 之间", _safe_rel(shot, ctx.root), 1))
+            if alpha:
+                findings.append(("截图带 alpha 通道，商店要求不透明", _safe_rel(shot, ctx.root), 1))
+    return findings
+
+
+def _safe_rel(path, root):
+    try:
+        return _rel_posix(path, root)
+    except ValueError:
+        return str(path)
+
+
+def detect_gradle_minify(ctx):
+    """PLAY-B07：release 未开 R8。"""
+    if not ctx.gradles:
+        return []
+    combined = "\n".join(ctx.texts[g] for g in ctx.gradles)
+    has_release = re.search(r"release\s*[{(]", combined)
+    if not has_release:
+        return []
+    if ctx.minify_enabled:
+        return []
+    return [("release 构建未开启 isMinifyEnabled / isShrinkResources", ctx.gradles[0], 1)]
+
+
+DETECTORS = {
+    "PLAY-B01": detect_gradle_target_sdk,
+    "PLAY-B02": detect_gradle_bundle,
+    "PLAY-B03": detect_gradle_abi,
+    "PLAY-B04": detect_gradle_version_code,
+    "PLAY-B05": detect_manifest_debuggable,
+    "PLAY-B06": detect_repo_secret_files,
+    "PLAY-B07": detect_gradle_minify,
+    "PLAY-B08": detect_repo_hardcoded_secret,
+    "PLAY-B09": detect_repo_placeholder_package,
+    "PLAY-M01": detect_manifest_cleartext,
+    "PLAY-M02": detect_manifest_exported,
+    "PLAY-M03": detect_manifest_allow_backup,
+    "PLAY-M04": detect_manifest_query_all_packages,
+    "PLAY-M05": detect_manifest_dangerous_permissions,
+    "PLAY-M06": detect_manifest_background_location,
+    "PLAY-M07": detect_manifest_post_notifications,
+    "PLAY-M08": detect_manifest_foreground_service_type,
+    "PLAY-M09": detect_manifest_exact_alarm,
+    "PLAY-M10": detect_manifest_storage_permissions,
+    "PLAY-C01": detect_compliance_privacy_policy,
+    "PLAY-C02": detect_compliance_data_safety,
+    "PLAY-C03": detect_compliance_ad_id,
+    "PLAY-C04": detect_compliance_account_deletion,
+    "PLAY-C05": detect_compliance_families,
+    "PLAY-C06": detect_compliance_content_rating,
+    "PLAY-P01": detect_payment_external_checkout,
+    "PLAY-P02": detect_payment_billing_missing,
+    "PLAY-P03": detect_payment_paywall_disclosure,
+    "PLAY-D01": detect_metadata_text_length,
+    "PLAY-D02": detect_metadata_assets,
+}
+
+
+# ---------------------------------------------------------------------------
+# 过滤与执行
+# ---------------------------------------------------------------------------
+
+
+def load_rules(path):
+    """读取规则定义并做基本校验。"""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise AppError(f"无法读取规则文件 {path}：{exc}") from exc
+    except ValueError as exc:
+        raise AppError(f"规则文件 {path} 不是合法 JSON：{exc}") from exc
+    rules = data.get("rules") if isinstance(data, dict) else None
+    if not isinstance(rules, list) or not rules:
+        raise AppError(f"规则文件 {path} 缺少 rules 数组")
+    result = []
+    for item in rules:
+        if not isinstance(item, dict) or "id" not in item or "severity" not in item:
+            raise AppError(f"规则文件 {path} 中有条目缺少 id/severity")
+        result.append(item)
+    return result
+
+
+def severity_rank(severity):
+    try:
+        return SEVERITY_ORDER.index(severity)
+    except ValueError:
+        return len(SEVERITY_ORDER)
+
+
+def apply_ignores(findings, ctx, cli_ignores):
+    """按 CLI、项目配置、源码注释过滤 findings。"""
+    config_ignores = set(ctx.config.get("ignore", []) or [])
+    ignored = set(cli_ignores) | set(config_ignores)
+    kept = []
+    for finding in findings:
+        if finding.id in ignored:
+            continue
+        table = ctx.inline_ignores.get(finding.file, {})
+        line_ids = table.get(finding.line, set()) | table.get(finding.line - 1, set())
+        if "*" in line_ids or finding.id in line_ids:
+            continue
+        kept.append(finding)
+    # 同一 id + 文件 + 行 只保留一条
+    seen = set()
+    deduped = []
+    for finding in kept:
+        key = (finding.id, finding.file, finding.line, finding.message)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped
+
+
+def run_scan(project_dir, rules, cli_ignores, metadata_dir=None):
+    """执行全部检测器，返回 findings 列表。"""
+    root = Path(project_dir)
+    if not root.is_dir():
+        raise AppError(f"工程目录不存在或不是目录：{project_dir}")
+    config = {}
+    config_path = root / ".play-preflight.json"
+    if config_path.is_file():
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise AppError(f".play-preflight.json 解析失败：{exc}") from exc
+        if not isinstance(config, dict):
+            raise AppError(".play-preflight.json 必须是 JSON 对象")
+    if metadata_dir and not Path(metadata_dir).is_dir():
+        raise AppError(f"--metadata 目录不存在：{metadata_dir}")
+
+    ctx = Context(root, config, metadata_dir)
+    findings = []
+    for rule in rules:
+        rule_id = rule["id"]
+        detector = DETECTORS.get(rule_id)
+        if detector is None:
+            continue
+        try:
+            raw = detector(ctx)
+        except Exception as exc:  # 单条规则异常不拖垮整体
+            print(f"警告：规则 {rule_id} 执行失败：{exc}", file=sys.stderr)
+            raw = []
+        fix = rule.get("fix", "")
+        for message, file, line in raw:
+            findings.append(Finding(rule_id, rule["severity"], file, line, message, fix))
+    findings = apply_ignores(findings, ctx, cli_ignores)
+    findings.sort(key=lambda f: (severity_rank(f.severity), f.id, f.file, f.line))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# 输出
+# ---------------------------------------------------------------------------
+
+
+def compute_counts(findings):
+    counts = {severity: 0 for severity in SEVERITY_ORDER}
+    for finding in findings:
+        counts[finding.severity] = counts.get(finding.severity, 0) + 1
+    return counts
+
+
+def exit_code_for(findings, strict):
+    counts = compute_counts(findings)
+    if strict and counts.get("HIGH", 0) > 0:
+        return 2
+    if findings:
+        return 1
+    return 0
+
+
+def print_text_report(project_dir, findings, counts, code):
+    print("android-stack play-preflight")
+    print(f"工程：{Path(project_dir).resolve()}")
+    if not findings:
+        print("")
+        print("没有发现问题，可以继续准备上架材料。")
+        return
+    for severity in SEVERITY_ORDER:
+        group = [f for f in findings if f.severity == severity]
+        if not group:
+            continue
+        print("")
+        print(f"{severity} ({len(group)})")
+        for finding in group:
+            location = f"{finding.file}:{finding.line}"
+            print(f"  [{finding.id}] {location}  {finding.message}")
+            if finding.fix:
+                print(f"      fix: {finding.fix}")
+    print("")
+    summary = "，".join(f"{sev} {counts.get(sev, 0)}" for sev in SEVERITY_ORDER)
+    print(f"合计 {len(findings)} 条 finding（{summary}），退出码 {code}")
+
+
+def print_json(payload):
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+
+def emit_error(message, as_json):
+    payload = {
+        "ok": False,
+        "error": message,
+        "findings": [],
+        "counts": {severity: 0 for severity in SEVERITY_ORDER},
+        "exitCode": 3,
+    }
+    if as_json:
+        print_json(payload)
+    else:
+        print(f"错误：{message}", file=sys.stderr)
+    return 3
+
+
+class Parser(argparse.ArgumentParser):
+    """argparse 的错误默认退出 2，这里统一转成 AppError。"""
+
+    def error(self, message):
+        raise AppError(f"参数错误：{message}")
+
+
+def build_parser():
+    parser = Parser(
+        prog="play-preflight",
+        description="Android 上架预检：扫描工程并对照 Play 规则输出 findings。",
+    )
+    parser.add_argument("project_dir", help="要扫描的工程目录")
+    parser.add_argument("--json", action="store_true", help="输出单行 JSON")
+    parser.add_argument("--strict", action="store_true", help="有 HIGH 时退出码为 2")
+    parser.add_argument("--metadata", metavar="DIR", help="fastlane metadata 目录")
+    parser.add_argument("--ignore", metavar="ID,ID", default="", help="忽略指定规则 id（逗号分隔）")
+    parser.add_argument("--rules", metavar="PATH", default=str(DEFAULT_RULES_PATH), help="规则 JSON 路径")
+    return parser
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    as_json = "--json" in argv
+    try:
+        args = build_parser().parse_args(argv)
+    except AppError as exc:
+        return emit_error(str(exc), as_json)
+
+    try:
+        rules = load_rules(args.rules)
+        cli_ignores = [item.strip() for item in args.ignore.split(",") if item.strip()] if args.ignore else []
+        findings = run_scan(args.project_dir, rules, cli_ignores, args.metadata)
+    except AppError as exc:
+        return emit_error(str(exc), args.json)
+    except Exception as exc:  # 内部异常也必须给出可读信息
+        return emit_error(f"内部错误：{exc}", args.json)
+
+    counts = compute_counts(findings)
+    code = exit_code_for(findings, args.strict)
+    if args.json:
+        print_json(
+            {
+                "ok": not findings,
+                "findings": [f.as_dict() for f in findings],
+                "counts": counts,
+                "exitCode": code,
+            }
+        )
+    else:
+        print_text_report(args.project_dir, findings, counts, code)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

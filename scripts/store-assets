@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+"""Google Play 商店素材体检：图片尺寸/透明度 + fastlane 元数据字符数。
+
+用法：
+    store-assets <assets-dir> [--metadata DIR] [--json]
+
+纯标准库解析 PNG/JPEG/SVG 头拿尺寸与 alpha，不依赖 Pillow。
+- 手机截图：≥2 张、短边 ≥320、长边 ≤3840、长宽比在 9:16–16:9、无 alpha
+- 应用图标：512×512、无透明
+- Feature graphic：1024×500
+- --metadata：fastlane 结构 metadata/android/en-US/{title,short_description,
+  full_description,changelogs/*}.txt，按 Unicode 字符数检查 30/80/4000/500
+
+退出码：0 通过；1 有问题；3 参数错误。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import struct
+import sys
+from pathlib import Path
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".svg"}
+
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+# 截图长宽比允许的最大误差（9:16 ~ 16:9）
+ASPECT_LIMIT = 16 / 9 + 0.02
+SCREENSHOT_MIN_SHORT = 320
+SCREENSHOT_MAX_LONG = 3840
+MIN_SCREENSHOTS = 2
+ICON_SIZE = (512, 512)
+FEATURE_SIZE = (1024, 500)
+TITLE_LIMIT = 30
+SHORT_DESC_LIMIT = 80
+FULL_DESC_LIMIT = 4000
+CHANGELOG_LIMIT = 500
+
+
+class AssetError(Exception):
+    """参数或环境错误。"""
+
+
+# ---------------------------------------------------------------------------
+# 图片头解析
+# ---------------------------------------------------------------------------
+
+
+def parse_png(data):
+    """解析 PNG IHDR（及 tRNS），返回 (width, height, has_alpha) 或 None。"""
+    if not data.startswith(PNG_MAGIC):
+        return None
+    pos = 8
+    width = height = None
+    color_type = None
+    has_trns = False
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos:pos + 4])[0]
+        chunk_type = data[pos + 4:pos + 8]
+        payload_start = pos + 8
+        if chunk_type == b"IHDR":
+            if payload_start + 13 > len(data):
+                return None
+            width, height = struct.unpack(">II", data[payload_start:payload_start + 8])
+            color_type = data[payload_start + 9]
+        elif chunk_type == b"tRNS":
+            has_trns = True
+        elif chunk_type in (b"IEND", b"IDAT"):
+            if chunk_type == b"IEND":
+                break
+        pos = payload_start + length + 4
+        if chunk_type == b"IDAT":
+            # IDAT 之后仍可能有 tRNS 的情况极少（tRNS 必须在 IDAT 前），
+            # 继续扫到 IEND 代价也可控，这里直接继续。
+            continue
+    if width is None or height is None:
+        return None
+    has_alpha = has_trns or color_type in (4, 6)
+    return width, height, has_alpha
+
+
+def parse_jpeg(data):
+    """解析 JPEG SOF 段取尺寸，JPEG 无 alpha。返回 (w, h, False) 或 None。"""
+    if not data.startswith(b"\xff\xd8"):
+        return None
+    pos = 2
+    length_bytes = len(data)
+    sof_markers = {
+        0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+        0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+    }
+    while pos + 4 <= length_bytes:
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        marker = data[pos + 1]
+        if marker == 0xD8 or marker == 0x01 or 0xD0 <= marker <= 0xD7:
+            pos += 2
+            continue
+        if marker == 0xD9:
+            break
+        segment_len = struct.unpack(">H", data[pos + 2:pos + 4])[0]
+        if marker in sof_markers and pos + 9 <= length_bytes:
+            height, width = struct.unpack(">HH", data[pos + 5:pos + 9])
+            return width, height, False
+        pos += 2 + segment_len
+    return None
+
+
+def parse_svg(text):
+    """从 SVG 文本里取宽高（viewBox 兜底）与透明迹象。"""
+    def to_number(raw):
+        if raw is None:
+            return None
+        match = re.match(r"^\s*([0-9.]+)", raw)
+        return int(round(float(match.group(1)))) if match else None
+
+    width = height = None
+    m = re.search(r"<svg\b[^>]*>", text, re.S)
+    if m:
+        tag = m.group(0)
+        w = re.search(r'\bwidth\s*=\s*"([^"]+)"', tag)
+        h = re.search(r'\bheight\s*=\s*"([^"]+)"', tag)
+        width, height = to_number(w.group(1) if w else None), to_number(h.group(1) if h else None)
+        if (width is None or height is None):
+            vb = re.search(r'\bviewBox\s*=\s*"([^"]+)"', tag)
+            if vb:
+                parts = re.split(r"[\s,]+", vb.group(1).strip())
+                if len(parts) == 4:
+                    try:
+                        width = width or int(round(float(parts[2])))
+                        height = height or int(round(float(parts[3])))
+                    except ValueError:
+                        pass
+    has_alpha = bool(
+        re.search(r"(?:fill|stroke)-opacity\s*=\s*\"(?:0?\.\d+|0)\"", text)
+        or re.search(r'\bopacity\s*=\s*"0?\.\d+"', text)
+        or re.search(r'fill\s*=\s*"(?:none|transparent)"', text)
+    )
+    if width is None or height is None:
+        return None
+    return width, height, has_alpha
+
+
+def read_image_info(path):
+    """读图片头，返回 dict(width,height,alpha,format) 或 None。"""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    suffix = path.suffix.lower()
+    if data.startswith(PNG_MAGIC):
+        parsed = parse_png(data)
+        fmt = "png"
+    elif data.startswith(b"\xff\xd8"):
+        parsed = parse_jpeg(data)
+        fmt = "jpeg"
+    elif suffix == ".svg" or data.lstrip()[:5].lower() == b"<?xml" or b"<svg" in data[:512].lower():
+        parsed = parse_svg(data.decode("utf-8", errors="replace"))
+        fmt = "svg"
+    else:
+        parsed = None
+        fmt = suffix.lstrip(".")
+    if parsed is None:
+        return None
+    width, height, alpha = parsed
+    return {"width": width, "height": height, "alpha": alpha, "format": fmt}
+
+
+# ---------------------------------------------------------------------------
+# 素材分类
+# ---------------------------------------------------------------------------
+
+
+def classify(path):
+    """按路径/文件名判断素材类型：icon / feature / screenshot。"""
+    low = path.name.lower()
+    parent = path.parent.name.lower()
+    if "featuregraphic" in low or "feature_graphic" in low or "feature-graphic" in low:
+        return "feature"
+    if "feature" in parent and "graphic" in parent:
+        return "feature"
+    if "icon" in low or parent in ("icon", "icons", "appicon"):
+        return "icon"
+    return "screenshot"
+
+
+# ---------------------------------------------------------------------------
+# 检查逻辑
+# ---------------------------------------------------------------------------
+
+
+def finding(file, rule, severity, message, fix):
+    return {"file": file, "rule": rule, "severity": severity, "message": message, "fix": fix}
+
+
+def check_screenshot(rel, info, findings):
+    width, height = info["width"], info["height"]
+    short, long = min(width, height), max(width, height)
+    if short < SCREENSHOT_MIN_SHORT:
+        findings.append(finding(
+            rel, "store.screenshot.size", "HIGH",
+            f"截图短边 {short}px，小于 {SCREENSHOT_MIN_SHORT}px",
+            "重新导出至少 320px 短边的截图（推荐 1080×1920）。",
+        ))
+    if long > SCREENSHOT_MAX_LONG:
+        findings.append(finding(
+            rel, "store.screenshot.size", "HIGH",
+            f"截图长边 {long}px，超过 {SCREENSHOT_MAX_LONG}px",
+            f"把截图长边压到 {SCREENSHOT_MAX_LONG}px 以内。",
+        ))
+    ratio = long / short if short else 0
+    if ratio > ASPECT_LIMIT:
+        findings.append(finding(
+            rel, "store.screenshot.aspect", "MEDIUM",
+            f"长宽比 {ratio:.2f}，超出 9:16–16:9 范围",
+            "换用 9:16（竖屏）或 16:9（横屏）比例的截图。",
+        ))
+    if info["alpha"]:
+        findings.append(finding(
+            rel, "store.screenshot.alpha", "HIGH",
+            "截图带 alpha 通道，Play 会把它当透明图拒绝",
+            "导出不含透明通道的 PNG（RGB，无 alpha）。",
+        ))
+
+
+def check_icon(rel, info, findings):
+    width, height = info["width"], info["height"]
+    if (width, height) != ICON_SIZE:
+        findings.append(finding(
+            rel, "store.icon.size", "HIGH",
+            f"图标是 {width}×{height}，要求 {ICON_SIZE[0]}×{ICON_SIZE[1]}",
+            "导出 512×512 的图标。",
+        ))
+    if info["alpha"]:
+        findings.append(finding(
+            rel, "store.icon.alpha", "HIGH",
+            "图标带透明通道，Play 要求图标不透明",
+            "把背景填满后导出不带 alpha 的 512×512 PNG。",
+        ))
+
+
+def check_feature(rel, info, findings):
+    width, height = info["width"], info["height"]
+    if (width, height) != FEATURE_SIZE:
+        findings.append(finding(
+            rel, "store.feature.size", "HIGH",
+            f"Feature graphic 是 {width}×{height}，要求 {FEATURE_SIZE[0]}×{FEATURE_SIZE[1]}",
+            "按 1024×500 重新导出 feature graphic。",
+        ))
+
+
+def scan_assets(root):
+    """扫描素材目录，返回 (findings, checked, counts)。"""
+    findings = []
+    images = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in IMAGE_EXTS:
+            continue
+        images.append(path)
+
+    checked = 0
+    kinds = {"icon": [], "feature": [], "screenshot": []}
+    for path in images:
+        rel = str(path.relative_to(root)).replace("\\", "/")
+        info = read_image_info(path)
+        if info is None:
+            findings.append(finding(
+                rel, "store.image.unreadable", "MEDIUM",
+                "无法解析图片头，无法确认尺寸/透明度",
+                "确认文件是完整未损坏的 PNG/JPEG/SVG。",
+            ))
+            continue
+        checked += 1
+        kind = classify(path)
+        kinds[kind].append((rel, info, path))
+        if kind == "icon":
+            check_icon(rel, info, findings)
+        elif kind == "feature":
+            check_feature(rel, info, findings)
+        else:
+            check_screenshot(rel, info, findings)
+
+    if not kinds["icon"]:
+        findings.append(finding(
+            "images/icon.png", "store.icon.missing", "HIGH",
+            "没有找到应用图标（期望 images/icon.png 512×512）",
+            "放一张 512×512、无透明的 PNG 图标。",
+        ))
+    if not kinds["feature"]:
+        findings.append(finding(
+            "images/featureGraphic.png", "store.feature.missing", "MEDIUM",
+            "没有找到 feature graphic（期望 1024×500）",
+            "放一张 1024×500 的 feature graphic。",
+        ))
+    shots = kinds["screenshot"]
+    if len(shots) < MIN_SCREENSHOTS:
+        findings.append(finding(
+            "phoneScreenshots/", "store.screenshot.count", "HIGH",
+            f"手机截图只有 {len(shots)} 张，至少需要 {MIN_SCREENSHOTS} 张",
+            "补到至少 2 张手机截图（推荐 4–8 张）。",
+        ))
+    return findings, checked, kinds
+
+
+# ---------------------------------------------------------------------------
+# fastlane 元数据
+# ---------------------------------------------------------------------------
+
+
+def resolve_locale_dirs(metadata_dir):
+    """把 --metadata 参数解析成若干 en-US 风格的语言目录。"""
+    root = Path(metadata_dir)
+    if not root.is_dir():
+        raise AssetError(f"--metadata 目录不存在：{root}")
+    candidates = [
+        root,
+        root / "en-US",
+        root / "android" / "en-US",
+        root / "metadata" / "android" / "en-US",
+    ]
+    for candidate in candidates:
+        if candidate.is_dir() and (candidate / "title.txt").is_file():
+            return [candidate]
+    found = []
+    for path in sorted(root.rglob("en-US")):
+        if path.is_dir() and (path / "title.txt").is_file():
+            found.append(path)
+    return found
+
+
+def read_text_trimmed(path):
+    return path.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def check_metadata_file(rel, text, limit, label, findings):
+    count = len(text)
+    if count > limit:
+        findings.append(finding(
+            rel, "store.metadata.length", "HIGH",
+            f"{label} {count} 字符，超过 Play 上限 {limit} 字符",
+            f"把{label}压缩到 {limit} 字符以内（按 Unicode 字符计）。",
+        ))
+
+
+def scan_metadata(metadata_dir):
+    """检查 fastlane 元数据，返回 (findings, checked)。"""
+    findings = []
+    checked = 0
+    locale_dirs = resolve_locale_dirs(metadata_dir)
+    if not locale_dirs:
+        raise AssetError(
+            "--metadata 下没找到 en-US 元数据目录"
+            "（期望 .../metadata/android/en-US/title.txt）"
+        )
+    base = Path(metadata_dir).resolve()
+    for locale_dir in locale_dirs:
+        for name, limit, label in (
+            ("title.txt", TITLE_LIMIT, "标题"),
+            ("short_description.txt", SHORT_DESC_LIMIT, "短描述"),
+            ("full_description.txt", FULL_DESC_LIMIT, "完整描述"),
+        ):
+            path = locale_dir / name
+            rel = str(path.resolve().relative_to(base)).replace("\\", "/")
+            if not path.is_file():
+                findings.append(finding(
+                    rel,
+                    "store.metadata.missing", "MEDIUM",
+                    f"缺少 {name}",
+                    f"在 {locale_dir.name} 下补上 {name}。",
+                ))
+                continue
+            checked += 1
+            text = read_text_trimmed(path)
+            check_metadata_file(rel, text, limit, label, findings)
+        for changelog in sorted((locale_dir / "changelogs").glob("*.txt")):
+            checked += 1
+            text = read_text_trimmed(changelog)
+            changelog_rel = str(changelog.resolve().relative_to(base)).replace("\\", "/")
+            check_metadata_file(changelog_rel, text, CHANGELOG_LIMIT, "What's new", findings)
+    return findings, checked
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="store-assets",
+        description="检查 Google Play 商店图片素材与 fastlane 元数据。",
+    )
+    parser.add_argument("assets_dir", help="素材目录（fastlane 的 android 素材根目录）")
+    parser.add_argument("--metadata", metavar="DIR", help="fastlane 元数据目录")
+    parser.add_argument("--json", action="store_true", help="输出单行 JSON")
+    return parser
+
+
+def emit(args, findings, checked, ok):
+    payload = {
+        "ok": ok,
+        "findings": findings,
+        "checked": checked,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        return
+    if not findings:
+        print(f"通过：检查了 {checked} 个文件，没有发现问题。")
+        return
+    order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    for item in sorted(findings, key=lambda f: (order.get(f["severity"], 9), f["file"], f["rule"])):
+        print(f"[{item['severity']}] {item['rule']}  {item['file']}")
+        print(f"  问题：{item['message']}")
+        print(f"  修复：{item['fix']}")
+    print(f"\n共检查 {checked} 个文件，发现 {len(findings)} 个问题。")
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = Path(args.assets_dir)
+    if not root.is_dir():
+        message = f"素材目录不存在或不是目录：{root}"
+        if args.json:
+            print(json.dumps({"ok": False, "findings": [], "checked": 0, "error": message},
+                             ensure_ascii=False, separators=(",", ":")))
+        print(f"错误：{message}", file=sys.stderr)
+        return 3
+
+    try:
+        findings, checked, _ = scan_assets(root)
+        if args.metadata:
+            meta_findings, meta_checked = scan_metadata(args.metadata)
+            findings.extend(meta_findings)
+            checked += meta_checked
+    except AssetError as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "findings": [], "checked": 0, "error": str(exc)},
+                             ensure_ascii=False, separators=(",", ":")))
+        print(f"错误：{exc}", file=sys.stderr)
+        return 3
+
+    ok = not findings
+    emit(args, findings, checked, ok)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

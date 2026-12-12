@@ -1,0 +1,110 @@
+{
+  "schema": "android-stack/tokens/v1",
+  "slug": "cobalt-fintech",
+  "name": "钴蓝金融 / Cobalt Fintech",
+  "mode": "light",
+  "tags": [
+    "金融",
+    "信任",
+    "蓝色"
+  ],
+  "description": "深钴蓝主色 + 青绿辅助色的信任型配色：信息密度可以高，但主色只用一处强调。适合记账、理财、发票、B 端工作台；不做游戏化与大面积渐变。",
+  "fontFamily": "sans",
+  "colors": {
+    "primary": "#1B4FD8",
+    "onPrimary": "#FFFFFF",
+    "primaryContainer": "#DDE5FF",
+    "onPrimaryContainer": "#00164A",
+    "secondary": "#006A6E",
+    "onSecondary": "#FFFFFF",
+    "secondaryContainer": "#CDEFF1",
+    "onSecondaryContainer": "#002021",
+    "tertiary": "#8A5100",
+    "onTertiary": "#FFFFFF",
+    "tertiaryContainer": "#FFDDAA",
+    "onTertiaryContainer": "#2B1700",
+    "error": "#B3261E",
+    "onError": "#FFFFFF",
+    "surface": "#FAFBFF",
+    "onSurface": "#191C22",
+    "surfaceVariant": "#E1E6F1",
+    "onSurfaceVariant": "#454B57",
+    "outline": "#727885",
+    "outlineVariant": "#C2C7D6",
+    "scrim": "#000000",
+    "inverseSurface": "#2E323B",
+    "inverseOnSurface": "#F0F2F8",
+    "inversePrimary": "#B7C5FF"
+  },
+  "typography": {
+    "displayLarge": {
+      "size": 57,
+      "lineHeight": 64,
+      "weight": 700,
+      "tracking": -0.25
+    },
+    "headlineLarge": {
+      "size": 32,
+      "lineHeight": 40,
+      "weight": 700,
+      "tracking": 0
+    },
+    "headlineMedium": {
+      "size": 28,
+      "lineHeight": 36,
+      "weight": 700,
+      "tracking": 0
+    },
+    "titleLarge": {
+      "size": 22,
+      "lineHeight": 28,
+      "weight": 600,
+      "tracking": 0
+    },
+    "titleMedium": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 600,
+      "tracking": 0.15
+    },
+    "bodyLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0.5
+    },
+    "bodyMedium": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 400,
+      "tracking": 0.25
+    },
+    "labelLarge": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 600,
+      "tracking": 0.1
+    },
+    "labelMedium": {
+      "size": 12,
+      "lineHeight": 16,
+      "weight": 500,
+      "tracking": 0.5
+    }
+  },
+  "shapes": {
+    "extraSmall": 4,
+    "small": 8,
+    "medium": 12,
+    "large": 16,
+    "extraLarge": 24
+  },
+  "spacing": {
+    "unit": 4,
+    "screenPadding": 16,
+    "gutter": 16,
+    "sectionGap": 24,
+    "minTouchTarget": 48
+  },
+  "notes": "主色只用于关键按钮与选中态；金额、费率等数字用等宽数字特性（fontFeatureSettings \"tnum\"）；深色版把 surface 换成 #12151C、primary 提亮到 #9DB4FF。"
+}

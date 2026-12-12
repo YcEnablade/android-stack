@@ -1,0 +1,164 @@
+{
+  "schema": "android-stack/styles-index/v1",
+  "description": "12 套原创安卓风格种子集。每套一个 JSON，由 scripts/compose-theme 生成 Compose Theme.kt。风格是起点不是终点：上线前至少替换 primary 系与 fontFamily。",
+  "styles": [
+    {
+      "slug": "m3-baseline",
+      "name": "M3 基准 / Material 3 Baseline",
+      "mode": "light",
+      "tags": [
+        "Material 3",
+        "基准",
+        "通用"
+      ],
+      "file": "m3-baseline.json",
+      "bestFor": "工具、内容、企业内应用的默认起点；先跑通结构再谈品牌",
+      "avoid": "需要强品牌识别度的消费级产品（默认紫易撞脸）"
+    },
+    {
+      "slug": "paper-ink",
+      "name": "纸墨 / Paper & Ink",
+      "mode": "light",
+      "tags": [
+        "纸质",
+        "衬线",
+        "阅读"
+      ],
+      "file": "paper-ink.json",
+      "bestFor": "阅读器、笔记、杂志、写作、出版类",
+      "avoid": "高密度表格、游戏化、需要强色彩反馈的产品"
+    },
+    {
+      "slug": "neon-night",
+      "name": "霓虹夜 / Neon Night",
+      "mode": "dark",
+      "tags": [
+        "深色",
+        "霓虹",
+        "电竞"
+      ],
+      "file": "neon-night.json",
+      "bestFor": "音乐、电竞、AI 工具、夜间场景",
+      "avoid": "商务办公、长文阅读、需要中性权威感的 B 端产品"
+    },
+    {
+      "slug": "calm-sage",
+      "name": "素沙 / Calm Sage",
+      "mode": "light",
+      "tags": [
+        "无障碍",
+        "低饱和",
+        "健康"
+      ],
+      "file": "calm-sage.json",
+      "bestFor": "健康、冥想、习惯打卡、长辈模式、无障碍优先",
+      "avoid": "需要高饱和视觉冲击的营销与娱乐产品"
+    },
+    {
+      "slug": "bento-coral",
+      "name": "珊瑚便当 / Bento Coral",
+      "mode": "light",
+      "tags": [
+        "活泼",
+        "消费级",
+        "大圆角"
+      ],
+      "file": "bento-coral.json",
+      "bestFor": "消费级工具、社交、电商、效率 App 的年轻化版本",
+      "avoid": "严肃金融、医疗、政务；容易显得不专业"
+    },
+    {
+      "slug": "graphite-terminal",
+      "name": "石墨终端 / Graphite Terminal",
+      "mode": "dark",
+      "tags": [
+        "开发者",
+        "等宽",
+        "极客"
+      ],
+      "file": "graphite-terminal.json",
+      "bestFor": "开发者工具、日志/监控面板、CLI 配套 App",
+      "avoid": "以长文阅读为主的应用（等宽体疲劳）"
+    },
+    {
+      "slug": "swiss-mono",
+      "name": "瑞士极简 / Swiss Mono",
+      "mode": "light",
+      "tags": [
+        "极简",
+        "黑白红",
+        "编辑设计"
+      ],
+      "file": "swiss-mono.json",
+      "bestFor": "媒体、作品集、品牌官网式应用、严肃工具",
+      "avoid": "内容密度高但素材质量差的产品（留白会暴露短板）"
+    },
+    {
+      "slug": "aurora-glass",
+      "name": "极光玻璃 / Aurora Glass",
+      "mode": "dark",
+      "tags": [
+        "深色",
+        "玻璃拟态",
+        "AI"
+      ],
+      "file": "aurora-glass.json",
+      "bestFor": "AI 产品、创作工具、音乐、订阅制 SaaS",
+      "avoid": "低端机（模糊开销大）、需要绝对清晰的信息录入场景"
+    },
+    {
+      "slug": "cobalt-fintech",
+      "name": "钴蓝金融 / Cobalt Fintech",
+      "mode": "light",
+      "tags": [
+        "金融",
+        "信任",
+        "蓝色"
+      ],
+      "file": "cobalt-fintech.json",
+      "bestFor": "记账/理财/发票/B 端工作台",
+      "avoid": "游戏化、强渐变、低端机大量阴影"
+    },
+    {
+      "slug": "retro-arcade",
+      "name": "复古街机 / Retro Arcade",
+      "mode": "dark",
+      "tags": [
+        "复古",
+        "街机",
+        "像素",
+        "深色"
+      ],
+      "file": "retro-arcade.json",
+      "bestFor": "游戏、成绩榜、音乐播放器、彩蛋界面",
+      "avoid": "长文阅读、密集表单、严肃金融"
+    },
+    {
+      "slug": "high-contrast-a11y",
+      "name": "高对比无障碍 / High-Contrast A11y",
+      "mode": "light",
+      "tags": [
+        "无障碍",
+        "高对比",
+        "大字号"
+      ],
+      "file": "high-contrast-a11y.json",
+      "bestFor": "政务、医疗、适老化、公共查询屏、无障碍基线",
+      "avoid": "需要品牌氛围的消费级营销页"
+    },
+    {
+      "slug": "clay-earth",
+      "name": "陶土大地 / Clay & Earth",
+      "mode": "light",
+      "tags": [
+        "自然",
+        "手作",
+        "暖色",
+        "衬线"
+      ],
+      "file": "clay-earth.json",
+      "bestFor": "烘焙、园艺、手作、民宿、慢生活内容",
+      "avoid": "高密度数据表、电竞与工具面板"
+    }
+  ]
+}

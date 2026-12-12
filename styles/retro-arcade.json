@@ -1,0 +1,111 @@
+{
+  "schema": "android-stack/tokens/v1",
+  "slug": "retro-arcade",
+  "name": "复古街机 / Retro Arcade",
+  "mode": "dark",
+  "tags": [
+    "复古",
+    "街机",
+    "像素",
+    "深色"
+  ],
+  "description": "黑底荧光绿 + 琥珀黄的高对比街机配色，等宽字、近直角。适合游戏、成绩榜、工具类彩蛋界面、音乐播放器；不适合长时间阅读表单。",
+  "fontFamily": "mono",
+  "colors": {
+    "primary": "#7CFFB2",
+    "onPrimary": "#00210F",
+    "primaryContainer": "#06452A",
+    "onPrimaryContainer": "#B5FFD0",
+    "secondary": "#FFD34D",
+    "onSecondary": "#241A00",
+    "secondaryContainer": "#4A3800",
+    "onSecondaryContainer": "#FFE8A3",
+    "tertiary": "#FF7EB6",
+    "onTertiary": "#33001F",
+    "tertiaryContainer": "#4A002E",
+    "onTertiaryContainer": "#FFB3D1",
+    "error": "#FF6B6B",
+    "onError": "#2A0000",
+    "surface": "#0A0F0C",
+    "onSurface": "#DDFFE9",
+    "surfaceVariant": "#16211B",
+    "onSurfaceVariant": "#A8C7B4",
+    "outline": "#3E5A4A",
+    "outlineVariant": "#233229",
+    "scrim": "#000000",
+    "inverseSurface": "#DDFFE9",
+    "inverseOnSurface": "#0A0F0C",
+    "inversePrimary": "#3BE08F"
+  },
+  "typography": {
+    "displayLarge": {
+      "size": 64,
+      "lineHeight": 64,
+      "weight": 800,
+      "tracking": -1
+    },
+    "headlineLarge": {
+      "size": 36,
+      "lineHeight": 40,
+      "weight": 800,
+      "tracking": -0.5
+    },
+    "headlineMedium": {
+      "size": 30,
+      "lineHeight": 36,
+      "weight": 700,
+      "tracking": -0.25
+    },
+    "titleLarge": {
+      "size": 22,
+      "lineHeight": 28,
+      "weight": 700,
+      "tracking": 0
+    },
+    "titleMedium": {
+      "size": 18,
+      "lineHeight": 24,
+      "weight": 700,
+      "tracking": 0.2
+    },
+    "bodyLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 500,
+      "tracking": 0.5
+    },
+    "bodyMedium": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 500,
+      "tracking": 0.25
+    },
+    "labelLarge": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 700,
+      "tracking": 0.5
+    },
+    "labelMedium": {
+      "size": 12,
+      "lineHeight": 16,
+      "weight": 700,
+      "tracking": 0.5
+    }
+  },
+  "shapes": {
+    "extraSmall": 2,
+    "small": 4,
+    "medium": 6,
+    "large": 8,
+    "extraLarge": 12
+  },
+  "spacing": {
+    "unit": 4,
+    "screenPadding": 16,
+    "gutter": 8,
+    "sectionGap": 24,
+    "minTouchTarget": 48
+  },
+  "notes": "发光效果只在 primary 上用一层低透明度阴影，别给每个卡片加；棋盘格/扫描线背景用 Canvas 绘制，不进主题 tokens。"
+}

@@ -1,0 +1,111 @@
+{
+  "schema": "android-stack/tokens/v1",
+  "slug": "clay-earth",
+  "name": "陶土大地 / Clay & Earth",
+  "mode": "light",
+  "tags": [
+    "自然",
+    "手作",
+    "暖色",
+    "衬线"
+  ],
+  "description": "陶土橙 + 橄榄绿 + 沙色的手作感配色，圆角中等偏大、衬线标题。适合烘焙、园艺、手工艺、民宿、慢生活内容；不适合高密度数据表。",
+  "fontFamily": "serif",
+  "colors": {
+    "primary": "#A2461F",
+    "onPrimary": "#FFFFFF",
+    "primaryContainer": "#FFDBCB",
+    "onPrimaryContainer": "#3A0F00",
+    "secondary": "#5C6B3F",
+    "onSecondary": "#FFFFFF",
+    "secondaryContainer": "#DEE8C8",
+    "onSecondaryContainer": "#182400",
+    "tertiary": "#7A5A00",
+    "onTertiary": "#FFFFFF",
+    "tertiaryContainer": "#F2E3B3",
+    "onTertiaryContainer": "#241A00",
+    "error": "#B3261E",
+    "onError": "#FFFFFF",
+    "surface": "#FDF8F3",
+    "onSurface": "#241A12",
+    "surfaceVariant": "#EDE0D3",
+    "onSurfaceVariant": "#55463A",
+    "outline": "#85736A",
+    "outlineVariant": "#D5C3B7",
+    "scrim": "#000000",
+    "inverseSurface": "#3A2A20",
+    "inverseOnSurface": "#F5E9DD",
+    "inversePrimary": "#FFB69A"
+  },
+  "typography": {
+    "displayLarge": {
+      "size": 56,
+      "lineHeight": 64,
+      "weight": 400,
+      "tracking": -0.5
+    },
+    "headlineLarge": {
+      "size": 34,
+      "lineHeight": 42,
+      "weight": 500,
+      "tracking": 0
+    },
+    "headlineMedium": {
+      "size": 28,
+      "lineHeight": 36,
+      "weight": 500,
+      "tracking": 0
+    },
+    "titleLarge": {
+      "size": 22,
+      "lineHeight": 30,
+      "weight": 500,
+      "tracking": 0
+    },
+    "titleMedium": {
+      "size": 17,
+      "lineHeight": 24,
+      "weight": 500,
+      "tracking": 0.15
+    },
+    "bodyLarge": {
+      "size": 17,
+      "lineHeight": 28,
+      "weight": 400,
+      "tracking": 0.4
+    },
+    "bodyMedium": {
+      "size": 15,
+      "lineHeight": 22,
+      "weight": 400,
+      "tracking": 0.25
+    },
+    "labelLarge": {
+      "size": 15,
+      "lineHeight": 22,
+      "weight": 500,
+      "tracking": 0.1
+    },
+    "labelMedium": {
+      "size": 13,
+      "lineHeight": 18,
+      "weight": 500,
+      "tracking": 0.4
+    }
+  },
+  "shapes": {
+    "extraSmall": 8,
+    "small": 12,
+    "medium": 16,
+    "large": 20,
+    "extraLarge": 28
+  },
+  "spacing": {
+    "unit": 4,
+    "screenPadding": 20,
+    "gutter": 16,
+    "sectionGap": 28,
+    "minTouchTarget": 48
+  },
+  "notes": "图片优先：留白按 20dp、卡片圆角 20dp；避免纯黑文字压照片，叠字时加 40% 黑色 scrim。"
+}

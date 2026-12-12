@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python:
+    name: 测试与 CLI 冒烟（python 3.12）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 单元测试
+        run: python3 -m unittest discover -s tests -v
+
+      - name: play-preflight 冒烟
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 scripts/play-preflight tests/fixtures/bad-app > /tmp/bad.txt 2>&1 || rc=$?
+          echo "bad-app rc=$rc"; test "$rc" -eq 1
+          grep -qE "PLAY-(B05|M0[0-9])" /tmp/bad.txt
+
+          rc=0
+          python3 scripts/play-preflight tests/fixtures/clean-app --strict --json > /tmp/clean.json 2>&1 || rc=$?
+          echo "clean-app rc=$rc"; test "$rc" -eq 0
+          python3 -c "import json;d=json.load(open('/tmp/clean.json'));assert d['counts']['CRITICAL']==0 and d['exitCode']==0,d"
+
+      - name: compose-theme 冒烟
+        shell: bash
+        run: |
+          set -uo pipefail
+          for f in styles/m3-baseline.json styles/paper-ink.json styles/neon-night.json styles/aurora-glass.json; do
+            python3 scripts/compose-theme "$f" --out /tmp/gen --json > /tmp/gen-report.json
+            python3 - "$f" <<'PY'
+          import json, sys
+          d = json.load(open('/tmp/gen-report.json'))
+          bad = [r for r in d['results'] if r['coverage'] != 'full']
+          assert not bad, (sys.argv[1], bad)
+          PY
+          done
+          test -f /tmp/gen/m3-baseline/Theme.kt
+
+      - name: store-assets 冒烟
+        shell: bash
+        run: |
+          set -uo pipefail
+          rc=0
+          python3 scripts/store-assets tests/fixtures/assets/good --json > /tmp/good.json 2>&1 || rc=$?
+          echo "assets good rc=$rc"; test "$rc" -eq 0
+          rc=0
+          python3 scripts/store-assets tests/fixtures/assets/bad --json > /tmp/assets-bad.json 2>&1 || rc=$?
+          echo "assets bad rc=$rc"; test "$rc" -eq 1
+
+  palette:
+    name: palette（node 18 + python 3.12）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+
+      - name: 单元测试（含 palette 用例）
+        run: python3 -m unittest discover -s tests -v
+
+      - name: palette 冒烟
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 scripts/palette --seed '#6750A4' --json > /tmp/palette.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/palette.json'))
+          for mode in ('light', 'dark'):
+              colors = d['colors'][mode]
+              assert len(colors) == 24, (mode, len(colors))
+              assert 'primary' in colors and 'onSurface' in colors
+          PY
+          python3 scripts/palette --seed '#6750A4' --style-out /tmp/seed-style.json
+          python3 scripts/compose-theme /tmp/seed-style.json --out /tmp/gen --json > /tmp/seed-report.json
+          python3 -c "import json;d=json.load(open('/tmp/seed-report.json'));assert d['results'][0]['coverage']=='full',d"

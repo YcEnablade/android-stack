@@ -1,0 +1,110 @@
+{
+  "schema": "android-stack/tokens/v1",
+  "slug": "high-contrast-a11y",
+  "name": "高对比无障碍 / High-Contrast A11y",
+  "mode": "light",
+  "tags": [
+    "无障碍",
+    "高对比",
+    "大字号"
+  ],
+  "description": "纯黑白高对比 + 黄色焦点色的无障碍优先主题：字阶整体放大、直角、最小触控 48dp 不变。适合政务、医疗、适老化、公共查询屏，也适合作为「可访问性基线」做对比测试。",
+  "fontFamily": "default",
+  "colors": {
+    "primary": "#101010",
+    "onPrimary": "#FFFFFF",
+    "primaryContainer": "#000000",
+    "onPrimaryContainer": "#FFEE00",
+    "secondary": "#005A2B",
+    "onSecondary": "#FFFFFF",
+    "secondaryContainer": "#CFF5DA",
+    "onSecondaryContainer": "#00230F",
+    "tertiary": "#8A0000",
+    "onTertiary": "#FFFFFF",
+    "tertiaryContainer": "#FFDAD6",
+    "onTertiaryContainer": "#410002",
+    "error": "#B3261E",
+    "onError": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "onSurface": "#000000",
+    "surfaceVariant": "#E8E8E8",
+    "onSurfaceVariant": "#1A1A1A",
+    "outline": "#000000",
+    "outlineVariant": "#767676",
+    "scrim": "#000000",
+    "inverseSurface": "#000000",
+    "inverseOnSurface": "#FFFFFF",
+    "inversePrimary": "#FFEE00"
+  },
+  "typography": {
+    "displayLarge": {
+      "size": 60,
+      "lineHeight": 68,
+      "weight": 700,
+      "tracking": -0.25
+    },
+    "headlineLarge": {
+      "size": 36,
+      "lineHeight": 44,
+      "weight": 700,
+      "tracking": 0
+    },
+    "headlineMedium": {
+      "size": 30,
+      "lineHeight": 40,
+      "weight": 700,
+      "tracking": 0
+    },
+    "titleLarge": {
+      "size": 24,
+      "lineHeight": 32,
+      "weight": 600,
+      "tracking": 0
+    },
+    "titleMedium": {
+      "size": 20,
+      "lineHeight": 28,
+      "weight": 600,
+      "tracking": 0.15
+    },
+    "bodyLarge": {
+      "size": 18,
+      "lineHeight": 30,
+      "weight": 400,
+      "tracking": 0.5
+    },
+    "bodyMedium": {
+      "size": 16,
+      "lineHeight": 26,
+      "weight": 400,
+      "tracking": 0.25
+    },
+    "labelLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 600,
+      "tracking": 0.1
+    },
+    "labelMedium": {
+      "size": 14,
+      "lineHeight": 20,
+      "weight": 500,
+      "tracking": 0.5
+    }
+  },
+  "shapes": {
+    "extraSmall": 0,
+    "small": 0,
+    "medium": 0,
+    "large": 2,
+    "extraLarge": 4
+  },
+  "spacing": {
+    "unit": 4,
+    "screenPadding": 20,
+    "gutter": 16,
+    "sectionGap": 32,
+    "minTouchTarget": 48
+  },
+  "notes": "焦点色（黄 #FFEE00）只用于选中/焦点环，不做正文色；禁用态用 40% 透明度 + 文字加删除线，别只靠颜色区分状态。"
+}

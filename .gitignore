@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 测试与临时产物
+*.tmp
+/tmp/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# node（只有 palette 用到，vendor 已内置，不需要 node_modules）
+node_modules/
+package-lock.json
+
+# 编辑器 / 系统
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 构建输出
+/build/
+/dist/
+*.zip

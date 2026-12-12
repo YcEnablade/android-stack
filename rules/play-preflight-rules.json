@@ -1,0 +1,247 @@
+{
+  "version": 1,
+  "source": "android-stack/play-preflight",
+  "note": "检测器 id 与 scripts/play-preflight 一一对应；改规则先改这里，再改脚本与 skills/android-stack/references/preflight.md。",
+  "rules": [
+    {
+      "id": "PLAY-B01",
+      "severity": "HIGH",
+      "category": "build",
+      "title": "targetSdk 低于 Play 当前要求",
+      "detector": "gradle_target_sdk",
+      "fix": "把 targetSdk 提到 Play 当前要求的 API 级别：2026-08-31 起新应用与更新需 API 36（Wear OS / Automotive 35，Android TV / XR 34），可申请延期至 2026-11-01。升级后回归通知、权限、前台服务行为。"
+    },
+    {
+      "id": "PLAY-B02",
+      "severity": "MEDIUM",
+      "category": "build",
+      "title": "只配了 APK，未启用 App Bundle",
+      "detector": "gradle_bundle",
+      "fix": "用 `bundle { }` / `./gradlew bundleRelease` 产出 .aab；Play 新应用必须走 App Bundle（或 Play 的替代分发格式）。"
+    },
+    {
+      "id": "PLAY-B03",
+      "severity": "HIGH",
+      "category": "build",
+      "title": "缺少 64 位 ABI 支持",
+      "detector": "gradle_abi",
+      "fix": "删除只保留 armeabi-v7a 的 abiFilters，或补上 arm64-v8a 原生库；Play 要求 64 位。"
+    },
+    {
+      "id": "PLAY-B04",
+      "severity": "HIGH",
+      "category": "build",
+      "title": "versionCode 缺失或非正数",
+      "detector": "gradle_version_code",
+      "fix": "在 defaultConfig 显式设置单调递增的 versionCode，或接 CI 自增。"
+    },
+    {
+      "id": "PLAY-B05",
+      "severity": "CRITICAL",
+      "category": "build",
+      "title": "release 构建可调试或带 testOnly",
+      "detector": "manifest_debuggable",
+      "fix": "移除 android:debuggable=\"true\"，release 变体不要继承 debug 的 testOnly；Play 会直接拒绝或下架。"
+    },
+    {
+      "id": "PLAY-B06",
+      "severity": "CRITICAL",
+      "category": "build",
+      "title": "签名密钥/keystore 疑似入库",
+      "detector": "repo_secret_files",
+      "fix": "把 *.jks / *.keystore / key.properties 移出仓库并加进 .gitignore，改用 Play App Signing + CI secret。"
+    },
+    {
+      "id": "PLAY-B07",
+      "severity": "LOW",
+      "category": "build",
+      "title": "release 未开启 R8 压缩/混淆",
+      "detector": "gradle_minify",
+      "fix": "release 打开 `isMinifyEnabled = true` 与 `isShrinkResources = true`，补 keep 规则后回归反射/序列化。"
+    },
+    {
+      "id": "PLAY-B08",
+      "severity": "HIGH",
+      "category": "build",
+      "title": "疑似硬编码密钥",
+      "detector": "repo_hardcoded_secret",
+      "fix": "把 AKIA… / sk-… / AIza… / 长串 token 移到 BuildConfig 注入或服务端，并轮换已泄漏的 key。"
+    },
+    {
+      "id": "PLAY-B09",
+      "severity": "HIGH",
+      "category": "build",
+      "title": "applicationId 仍是占位符",
+      "detector": "repo_placeholder_package",
+      "fix": "把 applicationId/package 改成自有域名倒序（如 com.yourco.app）。Play 拒绝 com.example.* 等占位包名，且包名上架后不可更改。"
+    },
+    {
+      "id": "PLAY-M01",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "允许明文 HTTP 流量",
+      "detector": "manifest_cleartext",
+      "fix": "android:usesCleartextTraffic 置 false；确有内网调试域名就放进 network_security_config 的白名单，release 移除。"
+    },
+    {
+      "id": "PLAY-M02",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "导出组件未加权限保护",
+      "detector": "manifest_exported",
+      "fix": "android:exported=\"true\" 的 Activity/Service/Receiver 逐个确认必要性；不需要就 false，需要则加 android:permission。Android 12+ 必须显式声明 exported。"
+    },
+    {
+      "id": "PLAY-M03",
+      "severity": "MEDIUM",
+      "category": "manifest",
+      "title": "allowBackup 开启且未限定范围",
+      "detector": "manifest_allow_backup",
+      "fix": "含账号/凭证的应用设 android:allowBackup=\"false\"，或用 dataExtractionRules 排除敏感文件。"
+    },
+    {
+      "id": "PLAY-M04",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "声明了 QUERY_ALL_PACKAGES",
+      "detector": "manifest_query_all_packages",
+      "fix": "Play 对该权限有严格审核。改成 <queries> 精确声明包名/意图；无法替代时在 Console 提交用途说明。"
+    },
+    {
+      "id": "PLAY-M05",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "高危权限缺少用途说明",
+      "detector": "manifest_dangerous_permissions",
+      "fix": "SMS、CALL_LOG、READ_PHONE_STATE、READ_CONTACTS、BODY_SENSORS 等属敏感权限，Play 要求核心功能依赖 + 权限声明表；能删就删，读短信改用 SMS Retriever/用户确认。"
+    },
+    {
+      "id": "PLAY-M06",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "请求后台定位",
+      "detector": "manifest_background_location",
+      "fix": "ACCESS_BACKGROUND_LOCATION 需要单独审核与显著告知；改为前台定位或让用户手动选择「始终允许」，并写清用途。"
+    },
+    {
+      "id": "PLAY-M07",
+      "severity": "MEDIUM",
+      "category": "manifest",
+      "title": "Android 13+ 未声明通知权限",
+      "detector": "manifest_post_notifications",
+      "fix": "targetSdk ≥ 33 时补 POST_NOTIFICATIONS，并在合适时机请求，拒绝后不要反复弹。"
+    },
+    {
+      "id": "PLAY-M08",
+      "severity": "HIGH",
+      "category": "manifest",
+      "title": "前台服务缺少 type 声明",
+      "detector": "manifest_foreground_service_type",
+      "fix": "targetSdk ≥ 34 的 foregroundService 必须声明 android:foregroundServiceType，并在运行时申请对应类型权限（如 FOREGROUND_SERVICE_LOCATION）。"
+    },
+    {
+      "id": "PLAY-M09",
+      "severity": "MEDIUM",
+      "category": "manifest",
+      "title": "使用精确闹钟权限",
+      "detector": "manifest_exact_alarm",
+      "fix": "SCHEDULE_EXACT_ALARM 需用户授权且 Play 有政策限制；优先改用 setWindow / WorkManager 的非精确调度。"
+    },
+    {
+      "id": "PLAY-M10",
+      "severity": "MEDIUM",
+      "category": "manifest",
+      "title": "使用过时或宽泛的存储权限",
+      "detector": "manifest_storage_permissions",
+      "fix": "Android 11+ 用分区存储与 MediaStore / SAF；MANAGE_EXTERNAL_STORAGE 需要单独审核，WRITE_EXTERNAL_STORAGE 在 33+ 已无意义。"
+    },
+    {
+      "id": "PLAY-C01",
+      "severity": "HIGH",
+      "category": "compliance",
+      "title": "缺少隐私政策链接",
+      "detector": "compliance_privacy_policy",
+      "fix": "在应用内与 Play Console 商店设置里都填可公开访问的隐私政策 URL，内容覆盖收集的数据类型与第三方 SDK。"
+    },
+    {
+      "id": "PLAY-C02",
+      "severity": "HIGH",
+      "category": "compliance",
+      "title": "收集数据但缺少 Data safety 说明",
+      "detector": "compliance_data_safety",
+      "fix": "按实际收集项填写 Play Console 的 Data safety 表单；引入统计/崩溃/广告 SDK 时同步更新，并与隐私政策一致。"
+    },
+    {
+      "id": "PLAY-C03",
+      "severity": "HIGH",
+      "category": "compliance",
+      "title": "使用广告 ID 但未声明",
+      "detector": "compliance_ad_id",
+      "fix": "com.google.android.gms.permission.AD_ID 存在时，Data safety 必须声明广告 ID 收集；无广告就移除该权限及其 SDK。"
+    },
+    {
+      "id": "PLAY-C04",
+      "severity": "HIGH",
+      "category": "compliance",
+      "title": "有账号体系但缺少账号删除入口",
+      "detector": "compliance_account_deletion",
+      "fix": "Play 要求提供应用内删除入口 + 网页删除入口（删号链接），并在商店页填写。只做「清除数据」不算。"
+    },
+    {
+      "id": "PLAY-C05",
+      "severity": "MEDIUM",
+      "category": "compliance",
+      "title": "可能面向儿童但缺少 Families 配置",
+      "detector": "compliance_families",
+      "fix": "若目标受众含 13 岁以下，必须在 Console 选择 Families 政策并移除个性化广告/未审核 SDK；否则明确声明目标年龄。"
+    },
+    {
+      "id": "PLAY-C06",
+      "severity": "MEDIUM",
+      "category": "compliance",
+      "title": "缺少内容分级/广告声明相关材料",
+      "detector": "compliance_content_rating",
+      "fix": "完成 IARC 内容分级问卷；含广告需在商店页声明，且启动即插全屏广告、诱导点击属政策违规。"
+    },
+    {
+      "id": "PLAY-P01",
+      "severity": "CRITICAL",
+      "category": "payment",
+      "title": "导流到 Play Billing 之外支付",
+      "detector": "payment_external_checkout",
+      "fix": "数字商品/订阅必须用 Google Play Billing；只有在符合地区性「替代计费」计划时才可外链，且需在 Console 申请。"
+    },
+    {
+      "id": "PLAY-P02",
+      "severity": "HIGH",
+      "category": "payment",
+      "title": "存在订阅/内购文案但无 Billing 依赖",
+      "detector": "payment_billing_missing",
+      "fix": "补 com.android.billingclient:billing 依赖与购买流程；空壳付费墙（点了没反应）会被判为欺骗性。"
+    },
+    {
+      "id": "PLAY-P03",
+      "severity": "MEDIUM",
+      "category": "payment",
+      "title": "付费墙缺少条款/恢复购买入口",
+      "detector": "payment_paywall_disclosure",
+      "fix": "付费墙需展示实际扣费金额、试用期与续费周期，提供「恢复购买」和隐私政策/服务条款链接。"
+    },
+    {
+      "id": "PLAY-D01",
+      "severity": "MEDIUM",
+      "category": "metadata",
+      "title": "商店文案超出字符限制",
+      "detector": "metadata_text_length",
+      "fix": "标题 ≤ 30 字符、简短描述 ≤ 80、完整描述 ≤ 4000；超了 Console 直接截断或报错。"
+    },
+    {
+      "id": "PLAY-D02",
+      "severity": "MEDIUM",
+      "category": "metadata",
+      "title": "商店图形素材规格不符",
+      "detector": "metadata_assets",
+      "fix": "图标 512×512 PNG（无透明）、feature graphic 1024×500、手机截图短边 ≥ 320 且长边 ≤ 3840、比例 16:9–9:16、至少 2 张，无 alpha 通道。"
+    }
+  ]
+}

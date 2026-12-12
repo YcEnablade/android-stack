@@ -1,0 +1,928 @@
+#!/usr/bin/env python3
+"""android-stack 主题生成器：把 token JSON / stringers DESIGN.md 转成 Compose 主题。
+
+用法：
+    compose-theme <input...> --out DIR [--package-prefix com.androidstack.theme]
+                  [--json] [--stringers FILE_OR_DIR]
+
+- 输入 `styles/<slug>.json` 时按 styles/SCHEMA.md 严格校验，失败 exit 1 且
+  不生成半成品；`styles/index.json` 是风格目录清单，自动跳过。
+- 输入 `--stringers DESIGN.md`（单个或目录）时适配 komako-workshop/stringers
+  的 YAML 前置或散文格式；散文只抽到色值时标记 coverage=partial。
+- 输出 `DIR/<slug>/Theme.kt`：Material 3 的 ColorScheme + Typography +
+  Shapes + AppTheme composable。
+
+零第三方依赖；PyYAML 可用时用 PyYAML，不可用时用内置极简 YAML 解析。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+try:  # 可选依赖：没有 PyYAML 也必须能跑
+    import yaml as _pyyaml  # type: ignore
+except Exception:  # pragma: no cover - 环境相关
+    _pyyaml = None
+
+
+# ---------------------------------------------------------------------------
+# 常量
+# ---------------------------------------------------------------------------
+
+COLOR_ROLES = [
+    "primary", "onPrimary",
+    "primaryContainer", "onPrimaryContainer",
+    "secondary", "onSecondary",
+    "secondaryContainer", "onSecondaryContainer",
+    "tertiary", "onTertiary",
+    "tertiaryContainer", "onTertiaryContainer",
+    "surface", "onSurface",
+    "surfaceVariant", "onSurfaceVariant",
+    "outline", "outlineVariant",
+    "error", "onError",
+    "scrim",
+    "inverseSurface", "inverseOnSurface", "inversePrimary",
+]
+OPTIONAL_COLOR_ROLES = ["background", "onBackground", "surfaceTint"]
+
+TYPO_ROLES = [
+    "displayLarge", "headlineLarge", "headlineMedium",
+    "titleLarge", "titleMedium",
+    "bodyLarge", "bodyMedium",
+    "labelLarge", "labelMedium",
+]
+ALL_TYPO_ROLES = [
+    "displayLarge", "displayMedium", "displaySmall",
+    "headlineLarge", "headlineMedium", "headlineSmall",
+    "titleLarge", "titleMedium", "titleSmall",
+    "bodyLarge", "bodyMedium", "bodySmall",
+    "labelLarge", "labelMedium", "labelSmall",
+]
+
+# Material 3 基准值，用于散文格式缺 typography 时补全（并列入 missing）
+M3_BASELINE_TYPOGRAPHY = {
+    "displayLarge": (57, 64, 400, -0.25),
+    "displayMedium": (45, 52, 400, 0),
+    "displaySmall": (36, 44, 400, 0),
+    "headlineLarge": (32, 40, 400, 0),
+    "headlineMedium": (28, 36, 400, 0),
+    "headlineSmall": (24, 32, 400, 0),
+    "titleLarge": (22, 28, 400, 0),
+    "titleMedium": (16, 24, 500, 0.15),
+    "titleSmall": (14, 20, 500, 0.1),
+    "bodyLarge": (16, 24, 400, 0.5),
+    "bodyMedium": (14, 20, 400, 0.25),
+    "bodySmall": (12, 16, 400, 0.4),
+    "labelLarge": (14, 20, 500, 0.1),
+    "labelMedium": (12, 16, 500, 0.5),
+    "labelSmall": (11, 16, 500, 0.5),
+}
+
+SHAPE_ROLES = ["extraSmall", "small", "medium", "large", "extraLarge"]
+DEFAULT_SHAPES = {"extraSmall": 4, "small": 8, "medium": 12, "large": 16, "extraLarge": 28}
+
+HEX_RE = re.compile(r"^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+ANY_HEX_RE = re.compile(r"#([0-9A-Fa-f]{6})\b")
+
+# stringers 颜色名 -> M3 角色（按顺序匹配，先到先得）
+COLOR_NAME_MATCHERS = [
+    ("primaryContainer", ("surface-tint", "surface_tint", "accent-soft", "accent_soft", "accent-container", "tint")),
+    ("primary", ("accent", "brand", "rausch", "clay", "cta", "primary", "red", "blue", "coral")),
+    ("onPrimary", ("on-accent", "on_accent", "onprimary", "accent-ink", "cta-ink", "accent-contrast")),
+    ("error", ("danger", "error", "destructive")),
+    ("onError", ("on-danger", "on-error", "onerror")),
+    ("inverseSurface", ("navy", "inverse")),
+    ("surfaceVariant", ("surface-well", "surface-sunk", "surfacevariant", "surface-variant", "panel", "well", "wash")),
+    ("onSurface", ("ink", "text", "foreground", "body")),
+    ("surface", ("canvas", "background", "bg", "paper", "base", "page", "house", "surface")),
+    ("onSurfaceVariant", ("ink-2", "ink-3", "secondary-text", "meta", "muted", "subtext")),
+    ("outlineVariant", ("border-strong", "border_strong", "outline-variant", "border")),
+    ("outline", ("hairline", "divider", "rule", "outline")),
+    ("secondaryContainer", ("sky", "secondary-container", "secondarycontainer")),
+    ("secondary", ("secondary", "ok", "success", "green")),
+    ("tertiary", ("warn", "warning", "tertiary", "orange")),
+    ("scrim", ("scrim", "overlay", "mask")),
+]
+
+TYPO_NAME_MATCHERS = [
+    ("displayLarge", ("large-title", "large_title", "largetitle", "display", "score", "hero")),
+    ("headlineLarge", ("headline", "section")),
+    ("headlineMedium", ("title-1", "headline-medium")),
+    ("titleLarge", ("item-title", "row-title", "subtitle", "title-2", "title")),
+    ("bodyLarge", ("body", "voice", "paragraph", "text")),
+    ("bodyMedium", ("field-value", "field_value", "value")),
+    ("labelLarge", ("field-label", "field_label", "label", "button")),
+    ("labelMedium", ("caption", "meta", "micro", "footnote", "small")),
+]
+
+RADIUS_NAME_MATCHERS = [
+    ("extraSmall", ("icon-sm", "icon_sm", "badge", "small")),
+    ("small", ("icon",)),
+    ("medium", ("button", "field", "control", "icon-lg", "icon_lg")),
+    ("large", ("card", "panel")),
+    ("extraLarge", ("sheet", "modal", "pill", "dialog")),
+]
+
+
+class ThemeError(Exception):
+    """输入不合法。"""
+
+
+# ---------------------------------------------------------------------------
+# YAML（PyYAML 优先，否则内置极简解析）
+# ---------------------------------------------------------------------------
+
+
+def _strip_comment(line):
+    """去掉 YAML 行尾注释，但保留引号内的 #。"""
+    out = []
+    quote = None
+    for ch in line:
+        if quote:
+            out.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            continue
+        if ch == "#":
+            break
+        out.append(ch)
+    return "".join(out).rstrip()
+
+
+def _parse_scalar(value):
+    """解析 YAML 标量/内联 list/dict。"""
+    value = value.strip()
+    if value == "":
+        return None
+    if value.startswith(("'", '"')) and value.endswith(("'", '"')) and len(value) >= 2:
+        return value[1:-1]
+    if value.startswith("[") and value.endswith("]"):
+        inner = value[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_scalar(item) for item in _split_inline(inner)]
+    if value.startswith("{") and value.endswith("}"):
+        inner = value[1:-1].strip()
+        result = {}
+        if not inner:
+            return result
+        for item in _split_inline(inner):
+            if ":" not in item:
+                continue
+            key, _, val = item.partition(":")
+            result[key.strip().strip("'\"")] = _parse_scalar(val)
+        return result
+    low = value.lower()
+    if low in ("true", "yes"):
+        return True
+    if low in ("false", "no"):
+        return False
+    if low in ("null", "~"):
+        return None
+    if re.fullmatch(r"-?\d+", value):
+        return int(value)
+    if re.fullmatch(r"-?\d+\.\d+", value):
+        return float(value)
+    return value
+
+
+def _split_inline(text):
+    """按逗号切分内联结构，忽略括号/引号内的逗号。"""
+    parts = []
+    depth = 0
+    quote = None
+    current = []
+    for ch in text:
+        if quote:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            current.append(ch)
+        elif ch in "[{(":
+            depth += 1
+            current.append(ch)
+        elif ch in "]})":
+            depth -= 1
+            current.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
+def mini_yaml(text):
+    """内置极简 YAML：缩进嵌套 + 内联 dict/list + 标量。
+
+    只覆盖 stringers 前置会用到的结构；遇到无法识别的行抛 ValueError，
+    调用方会降级到正则。
+    """
+    root = {}
+    stack = [(-1, root)]
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        stripped = raw.strip()
+        if stripped.startswith("#"):
+            continue
+        line = _strip_comment(raw)
+        if not line.strip():
+            continue
+        if line.strip() == "---":
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        content = line.strip()
+        if content.startswith("- "):
+            # 顶层列表当前用不到，视为不支持触发降级
+            raise ValueError("暂不支持列表项")
+        if ":" not in content:
+            raise ValueError(f"无法解析的行：{content!r}")
+        key, _, value = content.partition(":")
+        key = key.strip().strip("'\"")
+        if not key:
+            raise ValueError("键为空")
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+        if not stack:
+            raise ValueError("缩进异常")
+        parent = stack[-1][1]
+        value = value.strip()
+        if value == "":
+            child = {}
+            parent[key] = child
+            stack.append((indent, child))
+        else:
+            parent[key] = _parse_scalar(value)
+    return root
+
+
+def parse_frontmatter(text):
+    """拆分 `---` YAML 前置与正文，返回 (dict, body, used_yaml)。"""
+    if not text.startswith("---"):
+        return {}, text, False
+    lines = text.splitlines()
+    end = None
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            end = index
+            break
+    if end is None:
+        return {}, text, False
+    front = "\n".join(lines[1:end])
+    body = "\n".join(lines[end + 1:])
+    if _pyyaml is not None:
+        try:
+            data = _pyyaml.safe_load(front)
+            if isinstance(data, dict):
+                return data, body, True
+        except Exception:
+            pass
+    try:
+        data = mini_yaml(front)
+        if isinstance(data, dict):
+            return data, body, True
+    except ValueError:
+        return {}, body, False
+    return {}, body, False
+
+
+# ---------------------------------------------------------------------------
+# 通用小工具
+# ---------------------------------------------------------------------------
+
+
+def num(value):
+    """把数字格式化成 Kotlin 字面量（整数不带 .0）。"""
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, int):
+        return str(value)
+    if float(value).is_integer():
+        return str(int(value))
+    return ("%g" % float(value))
+
+
+def parse_hex(value):
+    """校验 #RRGGBB / #AARRGGBB，返回 Color(0x...) 参数字符串。"""
+    if not isinstance(value, str):
+        raise ThemeError(f"颜色值必须是字符串，收到 {value!r}")
+    value = value.strip()
+    match = HEX_RE.match(value)
+    if not match:
+        raise ThemeError(f"无法解析颜色值 {value!r}（应为 #RRGGBB 或 #AARRGGBB）")
+    digits = match.group(1).upper()
+    if len(digits) == 6:
+        return "0xFF" + digits
+    return "0x" + digits
+
+
+def camel_package(slug, prefix):
+    """slug -> 合法 Kotlin 包名片段（kebab → camel）。"""
+    parts = [p for p in re.split(r"[^0-9A-Za-z]+", slug) if p]
+    if not parts:
+        parts = ["theme"]
+    first = parts[0]
+    if first[0].isdigit():
+        first = "t" + first
+    camel = first.lower() + "".join(p[:1].upper() + p[1:] for p in parts[1:])
+    camel = re.sub(r"[^0-9A-Za-z_]", "", camel)
+    return f"{prefix}.{camel}" if prefix else camel
+
+
+def line_of(text, index):
+    return text.count("\n", 0, max(0, index)) + 1
+
+
+# ---------------------------------------------------------------------------
+# 我们的 schema 校验
+# ---------------------------------------------------------------------------
+
+
+def validate_tokens(data, filename_stem):
+    """按 styles/SCHEMA.md 校验 token 文件，返回 (tokens, warnings)。"""
+    if not isinstance(data, dict):
+        raise ThemeError("token 文件根节点必须是 JSON 对象")
+    warnings = []
+
+    for key in ("schema", "slug", "colors", "typography"):
+        if key not in data:
+            raise ThemeError(f"缺少必填键 `{key}`")
+    if not isinstance(data["slug"], str) or not data["slug"].strip():
+        raise ThemeError("`slug` 必须是非空字符串")
+    if data["slug"] != filename_stem:
+        raise ThemeError(f"slug `{data['slug']}` 与文件名 `{filename_stem}` 不一致")
+
+    mode = data.get("mode", "light")
+    if mode not in ("light", "dark"):
+        raise ThemeError(f"`mode` 只能是 light 或 dark，收到 {mode!r}")
+
+    colors_in = data["colors"]
+    if not isinstance(colors_in, dict):
+        raise ThemeError("`colors` 必须是对象")
+    colors = {}
+    missing_colors = [role for role in COLOR_ROLES if role not in colors_in]
+    if missing_colors:
+        raise ThemeError("`colors` 缺少必需角色：" + ", ".join(missing_colors))
+    for role in COLOR_ROLES + OPTIONAL_COLOR_ROLES:
+        if role in colors_in:
+            colors[role] = parse_hex(colors_in[role])
+    for role in colors_in:
+        if role not in COLOR_ROLES + OPTIONAL_COLOR_ROLES:
+            warnings.append(f"忽略未知颜色键 `{role}`")
+
+    typography_in = data["typography"]
+    if not isinstance(typography_in, dict):
+        raise ThemeError("`typography` 必须是对象")
+    missing_typo = [role for role in TYPO_ROLES if role not in typography_in]
+    if missing_typo:
+        raise ThemeError("`typography` 缺少必需角色：" + ", ".join(missing_typo))
+    typography = {}
+    for role in TYPO_ROLES:
+        item = typography_in[role]
+        if not isinstance(item, dict):
+            raise ThemeError(f"`typography.{role}` 必须是对象")
+        size = item.get("size")
+        line_height = item.get("lineHeight")
+        if not isinstance(size, (int, float)) or isinstance(size, bool) or size <= 0:
+            raise ThemeError(f"`typography.{role}.size` 必须是正数")
+        if not isinstance(line_height, (int, float)) or isinstance(line_height, bool) or line_height <= 0:
+            raise ThemeError(f"`typography.{role}.lineHeight` 必须是正数")
+        weight = item.get("weight", 400)
+        if not isinstance(weight, int) or isinstance(weight, bool) or weight < 100 or weight > 900 or weight % 100:
+            raise ThemeError(f"`typography.{role}.weight` 必须是 100–900 的百位整数")
+        tracking = item.get("tracking", 0)
+        if not isinstance(tracking, (int, float)) or isinstance(tracking, bool):
+            raise ThemeError(f"`typography.{role}.tracking` 必须是数字")
+        typography[role] = {
+            "size": size,
+            "lineHeight": line_height,
+            "weight": weight,
+            "tracking": tracking,
+        }
+    for role in typography_in:
+        if role not in ALL_TYPO_ROLES:
+            warnings.append(f"忽略未知文字角色 `{role}`")
+
+    shapes_in = data.get("shapes")
+    shapes = {}
+    if isinstance(shapes_in, dict):
+        for role in SHAPE_ROLES:
+            value = shapes_in.get(role)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                warnings.append(f"`shapes.{role}` 缺失或不是非负数，使用 M3 默认值")
+                continue
+            shapes[role] = int(value)
+        for role in shapes_in:
+            if role not in SHAPE_ROLES:
+                warnings.append(f"忽略未知 shape 角色 `{role}`")
+    else:
+        warnings.append("缺少 `shapes`，使用 M3 默认圆角")
+    for role in SHAPE_ROLES:
+        shapes.setdefault(role, DEFAULT_SHAPES[role])
+
+    spacing = data.get("spacing")
+    if not isinstance(spacing, dict) or "minTouchTarget" not in spacing:
+        raise ThemeError("缺少 `spacing.minTouchTarget`")
+    min_touch = spacing["minTouchTarget"]
+    if isinstance(min_touch, bool) or not isinstance(min_touch, (int, float)) or min_touch < 48:
+        raise ThemeError(f"`spacing.minTouchTarget` 必须 ≥ 48，收到 {min_touch!r}")
+
+    font_family = data.get("fontFamily", "default")
+    if font_family not in ("default", "sans", "serif", "mono"):
+        warnings.append(f"未知 fontFamily `{font_family}`，按 default 处理")
+    for key in data:
+        if key not in {
+            "schema", "slug", "name", "mode", "tags", "description", "fontFamily",
+            "colors", "typography", "shapes", "spacing",
+        }:
+            warnings.append(f"忽略未知顶层键 `{key}`")
+
+    tokens = {
+        "slug": data["slug"],
+        "mode": mode,
+        "colors": colors,
+        "typography": typography,
+        "shapes": shapes,
+        "fontFamily": font_family,
+    }
+    return tokens, warnings
+
+
+# ---------------------------------------------------------------------------
+# stringers 适配
+# ---------------------------------------------------------------------------
+
+
+def _flatten_palette(data):
+    """从 YAML dict 里递归收集 (名字, 十六进制) 颜色。"""
+    palette = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, str) and HEX_RE.match(value.strip()):
+                    palette.append((str(key).lower(), value.strip()))
+                elif isinstance(value, (dict, list)):
+                    walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                if isinstance(item, str) and HEX_RE.match(item.strip()):
+                    palette.append(("", item.strip()))
+                elif isinstance(item, (dict, list)):
+                    walk(item)
+
+    walk(data)
+    return palette
+
+
+def _map_palette(palette):
+    """按名字把 stringers 颜色映射到 M3 角色。"""
+    colors = {}
+    unused = []
+    for name, hex_value in palette:
+        assigned = None
+        for role, hints in COLOR_NAME_MATCHERS:
+            if role in colors:
+                continue
+            if any(hint in name for hint in hints):
+                assigned = role
+                break
+        if assigned:
+            colors[assigned] = parse_hex(hex_value)
+        else:
+            unused.append((name, hex_value))
+    return colors, unused
+
+
+def _parse_typography_value(value):
+    """解析 "30 / 36 · bold(700) · tracking -0.4" 形式的文字规格。"""
+    if not isinstance(value, str):
+        return None
+    m = re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", value)
+    if not m:
+        return None
+    size, line_height = float(m.group(1)), float(m.group(2))
+    weight = 400
+    m_weight = re.search(r"\((\d{3})\)", value)
+    if m_weight:
+        weight = int(m_weight.group(1))
+    else:
+        low = value.lower()
+        for word, w in (
+            ("thin", 100), ("light", 300), ("regular", 400), ("normal", 400),
+            ("medium", 500), ("semibold", 600), ("demibold", 600),
+            ("bold", 700), ("heavy", 900), ("black", 900),
+        ):
+            if word in low:
+                weight = w
+                break
+    m_tracking = re.search(r"tracking\s*(-?\d+(?:\.\d+)?)", value)
+    tracking = float(m_tracking.group(1)) if m_tracking else 0.0
+    if size <= 0 or line_height <= 0:
+        return None
+    if weight < 100 or weight > 900:
+        weight = 400
+    return {"size": size, "lineHeight": line_height, "weight": weight, "tracking": tracking}
+
+
+def _map_typography(type_block):
+    """把 stringers 的 type 映射到 M3 文字角色。"""
+    typography = {}
+    if not isinstance(type_block, dict):
+        return typography
+    for key, value in type_block.items():
+        parsed = _parse_typography_value(value)
+        if not parsed:
+            continue
+        lower = str(key).lower()
+        for role, hints in TYPO_NAME_MATCHERS:
+            if role in typography:
+                continue
+            if any(hint in lower for hint in hints):
+                typography[role] = parsed
+                break
+    return typography
+
+
+def _map_shapes(shape_block):
+    """把 radius/radii/rounded 映射成五个 M3 圆角角色。"""
+    shapes = {}
+    if isinstance(shape_block, (int, float)) and not isinstance(shape_block, bool):
+        for role in SHAPE_ROLES:
+            shapes[role] = int(shape_block)
+        return shapes
+    if not isinstance(shape_block, dict):
+        return shapes
+    numeric = []
+    for key, value in shape_block.items():
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            numeric.append((str(key).lower(), int(value)))
+        elif isinstance(value, str):
+            m = re.match(r"^(\d+)\s*px?$", value.strip())
+            if m:
+                numeric.append((str(key).lower(), int(m.group(1))))
+    for role, hints in RADIUS_NAME_MATCHERS:
+        for key, value in numeric:
+            if role in shapes:
+                break
+            if any(hint == key or hint in key for hint in hints):
+                shapes[role] = value
+    # 剩余的数值按大小顺序补进还缺的角色
+    used = set(shapes.values())
+    leftovers = sorted(value for _, value in numeric if value not in used)
+    for role in SHAPE_ROLES:
+        if role in shapes:
+            continue
+        if leftovers:
+            shapes[role] = leftovers.pop(0)
+    return shapes
+
+
+def _mode_from(data):
+    raw = data.get("appearance", data.get("mode", "light"))
+    if isinstance(raw, str):
+        low = raw.lower()
+        if "dark" in low:
+            return "dark"
+        if "light" in low:
+            return "light"
+    return "light"
+
+
+def _slug_from(data, path):
+    for key in ("slug", "name", "brand"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return re.sub(r"\s+", "-", value.strip().lower())
+    return path.parent.name.lower()
+
+
+def parse_stringers(path):
+    """解析一个 DESIGN.md，返回 (tokens, coverage, missing, warnings)。"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    data, body, used_yaml = parse_frontmatter(text)
+    warnings = []
+    colors = {}
+    typography = {}
+    shapes = {}
+    palette = []
+
+    if data:
+        palette = _flatten_palette(data)
+        colors, unused = _map_palette(palette)
+        if not colors:
+            # 色值都在，但没有一个名字能对上 M3 角色：退到正则/表格提取
+            palette = []
+        type_block = data.get("type") or data.get("typography")
+        typography = _map_typography(type_block)
+        shape_block = data.get("radius", data.get("radii", data.get("rounded")))
+        shapes = _map_shapes(shape_block)
+        if not used_yaml:
+            warnings.append("YAML 前置解析失败，已降级为正则提取")
+
+    if not palette:
+        # 散文/表格：抓 | Role | Hex | 表格，再退化为抓所有 #RRGGBB
+        table_colors = []
+        for line in body.splitlines():
+            if "|" not in line:
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 2:
+                continue
+            hex_match = ANY_HEX_RE.search(cells[1])
+            if hex_match:
+                role_name = cells[0].lower()
+                table_colors.append((role_name, "#" + hex_match.group(1)))
+        if table_colors:
+            palette = table_colors
+        else:
+            palette = [("", "#" + match.group(1)) for match in ANY_HEX_RE.finditer(body)]
+        if palette:
+            colors, _ = _map_palette(palette)
+            warnings.append(f"散文格式：启发式提取到 {len(palette)} 个色值，coverage=partial")
+
+    if not colors:
+        raise ThemeError("未能从 DESIGN.md 提取任何颜色 token")
+
+    if not data and not typography:
+        typography = {}
+        baseline_used = True
+    else:
+        baseline_used = False
+
+    coverage = "full" if (data and isinstance(data.get("colors"), (dict, list))) and (
+        data.get("type") or data.get("typography")
+    ) else "partial"
+
+    missing = [f"colors.{role}" for role in COLOR_ROLES + OPTIONAL_COLOR_ROLES if role not in colors]
+    if coverage == "partial" or baseline_used:
+        for role in TYPO_ROLES:
+            if role not in typography:
+                size, line_height, weight, tracking = M3_BASELINE_TYPOGRAPHY[role]
+                typography[role] = {
+                    "size": size, "lineHeight": line_height,
+                    "weight": weight, "tracking": tracking,
+                }
+                missing.append(f"typography.{role}")
+        warnings.append("typography 缺失，已用 Material 3 基准值补全（见 missing）")
+    else:
+        missing.extend(f"typography.{role}" for role in TYPO_ROLES if role not in typography)
+
+    missing.extend(f"shapes.{role}" for role in SHAPE_ROLES if role not in shapes)
+
+    tokens = {
+        "slug": _slug_from(data, path),
+        "mode": _mode_from(data),
+        "colors": colors,
+        "typography": typography,
+        "shapes": shapes,
+        "fontFamily": "default",
+    }
+    return tokens, coverage, missing, warnings
+
+
+# ---------------------------------------------------------------------------
+# 生成 Theme.kt
+# ---------------------------------------------------------------------------
+
+
+def _typography_call(typography):
+    lines = []
+    for role in TYPO_ROLES:
+        if role not in typography:
+            continue
+        item = typography[role]
+        size = num(item["size"])
+        line_height = num(item["lineHeight"])
+        weight = int(item["weight"])
+        tracking = item["tracking"]
+        if isinstance(tracking, (int, float)) and tracking < 0:
+            tracking_literal = f"({num(tracking)}).sp"
+        else:
+            tracking_literal = f"{num(tracking)}.sp"
+        lines.append(
+            f"    {role} = TextStyle("
+            f"fontSize = {size}.sp, lineHeight = {line_height}.sp, "
+            f"fontWeight = FontWeight.W{weight}, letterSpacing = {tracking_literal}),"
+        )
+    return "private val AppTypography = Typography(\n" + "\n".join(lines) + "\n)\n"
+
+
+def _shapes_call(shapes):
+    lines = [f"    {role} = RoundedCornerShape({int(shapes[role])}.dp)," for role in SHAPE_ROLES if role in shapes]
+    return "private val AppShapes = Shapes(\n" + "\n".join(lines) + "\n)\n"
+
+
+def generate_theme(tokens):
+    """返回 Theme.kt 的完整源码。"""
+    package = camel_package(tokens["slug"], tokens.get("package_prefix", "com.androidstack.theme"))
+    scheme_fn = "darkColorScheme" if tokens["mode"] == "dark" else "lightColorScheme"
+    color_lines = [
+        f"    {role} = Color({tokens['colors'][role]}),"
+        for role in COLOR_ROLES + OPTIONAL_COLOR_ROLES
+        if role in tokens["colors"]
+    ]
+    imports = [
+        "import androidx.compose.foundation.shape.RoundedCornerShape",
+        "import androidx.compose.material3.MaterialTheme",
+        "import androidx.compose.material3.Shapes",
+        "import androidx.compose.material3.Typography",
+        "import androidx.compose.material3.darkColorScheme",
+        "import androidx.compose.material3.lightColorScheme",
+        "import androidx.compose.runtime.Composable",
+        "import androidx.compose.ui.graphics.Color",
+        "import androidx.compose.ui.text.TextStyle",
+        "import androidx.compose.ui.text.font.FontWeight",
+        "import androidx.compose.ui.unit.dp",
+        "import androidx.compose.ui.unit.sp",
+    ]
+    parts = [f"package {package}", "", *imports, ""]
+    parts.append(f"private val AppColors = {scheme_fn}(")
+    parts.append("\n".join(color_lines))
+    parts.append(")")
+    parts.append("")
+    if tokens["typography"]:
+        parts.append(_typography_call(tokens["typography"]))
+    if tokens["shapes"]:
+        parts.append(_shapes_call(tokens["shapes"]))
+    parts.append("@Composable")
+    parts.append("fun AppTheme(content: @Composable () -> Unit) {")
+    parts.append("    MaterialTheme(")
+    parts.append("        colorScheme = AppColors,")
+    if tokens["typography"]:
+        parts.append("        typography = AppTypography,")
+    if tokens["shapes"]:
+        parts.append("        shapes = AppShapes,")
+    parts.append("        content = content")
+    parts.append("    )")
+    parts.append("}")
+    parts.append("")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# 输入收集与主流程
+# ---------------------------------------------------------------------------
+
+
+def collect_inputs(positional, stringers):
+    """把文件/目录参数展开成 (kind, path) 列表。"""
+    items = []
+    seen = set()
+
+    def add(kind, path):
+        key = (kind, str(path.resolve()))
+        if key in seen:
+            return
+        seen.add(key)
+        items.append((kind, path))
+
+    for raw in positional:
+        path = Path(raw)
+        if path.is_dir():
+            for found in sorted(path.rglob("*.json")):
+                if found.name == "index.json":  # 风格目录清单，不是主题 token
+                    continue
+                add("tokens", found)
+        elif path.is_file() and path.name == "index.json":
+            continue
+        else:
+            add("tokens" if path.is_file() else "missing", path)
+    for raw in stringers or []:
+        path = Path(raw)
+        if path.is_dir():
+            for found in sorted(path.rglob("DESIGN.md")):
+                add("stringers", found)
+        else:
+            add("stringers" if path.is_file() else "missing", path)
+    return items
+
+
+def process_input(kind, path, out_dir, prefix):
+    """处理单个输入，返回结果 dict。"""
+    result = {
+        "input": str(path),
+        "slug": None,
+        "coverage": None,
+        "out": None,
+        "missing": [],
+        "warnings": [],
+    }
+    try:
+        if kind == "missing":
+            raise ThemeError(f"输入不存在：{path}")
+        if kind == "tokens":
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                raise ThemeError(f"JSON 解析失败：{exc}") from exc
+            tokens, warnings = validate_tokens(data, path.stem)
+            slug = tokens["slug"]
+            coverage = "full"
+            missing = [
+                f"colors.{role}" for role in OPTIONAL_COLOR_ROLES if role not in data.get("colors", {})
+            ] + [f"typography.{role}" for role in ALL_TYPO_ROLES if role not in data.get("typography", {})]
+            missing += [f"shapes.{role}" for role in SHAPE_ROLES if role not in data.get("shapes", {})]
+        else:
+            tokens, coverage, missing, warnings = parse_stringers(path)
+            slug = tokens["slug"]
+        tokens["package_prefix"] = prefix
+        source = generate_theme(tokens)
+        target = Path(out_dir) / slug / "Theme.kt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source, encoding="utf-8")
+        result.update(
+            {
+                "slug": slug,
+                "coverage": coverage,
+                "out": str(target),
+                "missing": missing,
+                "warnings": warnings,
+            }
+        )
+    except ThemeError as exc:
+        result["error"] = str(exc)
+        result["coverage"] = result.get("coverage") or "failed"
+    except OSError as exc:
+        result["error"] = f"读写失败：{exc}"
+        result["coverage"] = result.get("coverage") or "failed"
+    return result
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="compose-theme",
+        description="把 android-stack token JSON 或 stringers DESIGN.md 转成 Compose 主题。",
+    )
+    parser.add_argument("inputs", nargs="*", help="styles/*.json、目录（递归找 *.json）")
+    parser.add_argument("--out", required=True, metavar="DIR", help="输出目录")
+    parser.add_argument(
+        "--package-prefix",
+        default="com.androidstack.theme",
+        help="Kotlin 包前缀（默认 com.androidstack.theme）",
+    )
+    parser.add_argument("--json", action="store_true", help="输出单行 JSON")
+    parser.add_argument("--stringers", action="append", default=[], metavar="FILE_OR_DIR", help="DESIGN.md 文件或目录")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    items = collect_inputs(args.inputs, args.stringers)
+    if not items:
+        payload = {"ok": False, "results": [], "error": "没有可处理的输入"}
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        else:
+            print("错误：没有可处理的输入", file=sys.stderr)
+        return 2
+
+    results = []
+    ok = True
+    for kind, path in items:
+        result = process_input(kind, path, args.out, args.package_prefix)
+        if "error" in result:
+            ok = False
+        if result.get("coverage") == "failed":
+            ok = False
+        results.append(result)
+
+    payload = {"ok": ok, "results": results}
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    else:
+        for result in results:
+            status = "OK" if "error" not in result and result.get("coverage") != "failed" else "FAIL"
+            line = f"[{status}] {result['input']}"
+            if result.get("slug"):
+                line += f"  slug={result['slug']}  coverage={result['coverage']}"
+            print(line)
+            if result.get("out"):
+                print(f"    out: {result['out']}")
+            if result.get("missing"):
+                print(f"    missing: {', '.join(result['missing'])}")
+            for warning in result.get("warnings", []):
+                print(f"    warning: {warning}")
+            if result.get("error"):
+                print(f"    错误：{result['error']}")
+        print(f"\n共 {len(results)} 个输入，{'全部成功' if ok else '存在失败项'}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

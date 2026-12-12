@@ -1,0 +1,14 @@
+{
+  "expo": {
+    "name": "Expo Bad Sample",
+    "slug": "expo-bad-sample",
+    "version": "0.0.1",
+    "android": {
+      "package": "com.example.expobad",
+      "versionCode": 0,
+      "targetSdkVersion": 30,
+      "usesCleartextTraffic": true,
+      "permissions": ["CAMERA", "android.permission.QUERY_ALL_PACKAGES"]
+    }
+  }
+}

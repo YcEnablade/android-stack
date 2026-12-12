@@ -1,0 +1,107 @@
+{
+  "schema": "android-stack/token/v1",
+  "slug": "bad-token",
+  "name": "Fixture Good",
+  "mode": "light",
+  "tags": [
+    "test",
+    "fixture"
+  ],
+  "description": "测试用合规 token",
+  "fontFamily": "default",
+  "colors": {
+    "onPrimary": "#FFFFFF",
+    "primaryContainer": "#D7E3FF",
+    "onPrimaryContainer": "#00123F",
+    "secondary": "#7C5CFC",
+    "onSecondary": "#FFFFFF",
+    "secondaryContainer": "#E8DEFF",
+    "onSecondaryContainer": "#22074F",
+    "tertiary": "#0B7A4B",
+    "onTertiary": "#FFFFFF",
+    "tertiaryContainer": "#C9F2DF",
+    "onTertiaryContainer": "#00251E",
+    "surface": "#FBF9F6",
+    "onSurface": "#1A1C1E",
+    "surfaceVariant": "#E2E2E6",
+    "onSurfaceVariant": "#43474E",
+    "outline": "#73777F",
+    "outlineVariant": "#C3C7CF",
+    "error": "#BA1A1A",
+    "onError": "#FFFFFF",
+    "scrim": "#000000",
+    "inverseSurface": "#2F3033",
+    "inverseOnSurface": "#E3E2E6",
+    "inversePrimary": "#7C9CFF"
+  },
+  "typography": {
+    "displayLarge": {
+      "size": 57,
+      "lineHeight": 64,
+      "weight": 400,
+      "tracking": -0.25
+    },
+    "headlineLarge": {
+      "size": 32,
+      "lineHeight": 40,
+      "weight": 600,
+      "tracking": 0
+    },
+    "headlineMedium": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "titleLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "titleMedium": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "bodyLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "bodyMedium": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "labelLarge": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    },
+    "labelMedium": {
+      "size": 16,
+      "lineHeight": 24,
+      "weight": 400,
+      "tracking": 0
+    }
+  },
+  "shapes": {
+    "extraSmall": 4,
+    "small": 8,
+    "medium": 12,
+    "large": 16,
+    "extraLarge": 28
+  },
+  "spacing": {
+    "unit": 4,
+    "screenPadding": 16,
+    "gutter": 16,
+    "sectionGap": 24,
+    "minTouchTarget": 48
+  }
+}
