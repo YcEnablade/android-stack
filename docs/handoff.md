@@ -20,6 +20,7 @@
 | 规则/文档三处一致 | JSON、preflight.md、play-preflight 的 30 条 ID+severity+标题逐字一致 |
 | **集成后手机端复跑（2026-12-13 晚）** | 63 tests OK（现为 64：新增 1 条「CI 保留 theme-compile job」用例 + compile-themes 存在断言）；markdown 链接 0 broken；`bad-app` 35 findings / 30 unique ID；12/12 coverage full |
 | **8 套 Theme.kt 编译（2026-12-13 电脑端）** | **8/8 PASS**：Kotlin 2.0.21 + Compose 1.7.5 + material3 1.3.1，`gradle :app:compileDebugKotlin --rerun-tasks` 逐套强制真编译，每套 6–15s，0 个 `e:`；负对照（故意写坏的 Kotlin）以 3 条 `e:` FAIL，证明编译链路真实执行。（逐套日志含本机路径，未随仓库发布） |
+| **CI 三 job 全绿（2026-12-13，GitHub Actions run 49072120201，提交 `f0a267e`）** | python 冒烟、`palette（node 22）`、`theme-compile` 全 success；`theme-compile` 实跑 12/12 PASS + 负对照 `PASS(rc=1, e:=1)`。此前的 palette job 用 node 18 会因 `module.registerHooks` 不存在而红，已把 job 提到 node 22、脚本最低要求提到 22.15 |
 | **12 套 Theme.kt 编译（2026-12-13，`scripts/compile-themes`）** | **12/12 PASS**，0 个 `e:`；首套 299s（含依赖下载）、其余 18–37s；负对照注入 `Int = "字符串"` 后恰好 1 条 `e: Initializer type mismatch`，编译真失败。CI `theme-compile` job 复跑同一脚本。 |
 | 编译版本矩阵 | JDK 17.0.13 (Temurin/Microsoft) / Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21 / compose runtime-ui-foundation 1.7.5 / material3 1.3.1 / compileSdk 35 / buildTools 35.0.0 |
 

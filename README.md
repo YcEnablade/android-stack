@@ -163,6 +163,7 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 | `compose-theme --stringers 1password/DESIGN.md` | `coverage: full` |
 | `compose-theme --stringers 032c/DESIGN.md`（散文） | `coverage: partial`，抽 5 色 + M3 字阶补齐，不崩 |
 | **8 套 Theme.kt 真编译**（2026-12-13，电脑端 JDK 17.0.13 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + material3 1.3.1） | **8/8 PASS**：逐套 `gradle :app:compileDebugKotlin --rerun-tasks` 强制重编译，每套 6–15s、0 个 `e:`；负对照（故意写坏的 Kotlin）以 3 条报错 FAIL，证明编译链路真实执行（逐套日志含本机路径，未随仓库发布）。 |
+| **CI 全绿**（2026-12-13，GitHub Actions run [49072120201](https://github.com/YcEnablade/android-stack/actions/runs/49072120201)，提交 `f0a267e`） | `测试与 CLI 冒烟`、`palette（node 22）`、`Theme.kt 真编译` 三个 job 全部 success；`theme-compile` 实跑 **12/12 PASS** + 负对照 `PASS(rc=1, e:=1)`，日志/摘要公开可查 |
 | **12 套 Theme.kt 真编译**（2026-12-13，`scripts/compile-themes`，Linux JDK 17.0.21 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + Compose 1.7.5 / material3 1.3.1 / compileSdk 35） | **12/12 PASS**，0 个 `e:`（首套含依赖下载 299s，其余 18–37s）；负对照注入 `Int = "字符串"` 后**恰好 1 条** `e: Initializer type mismatch`，编译真失败。CI `theme-compile` job 每次 push 复跑同一脚本，结果写进 job summary。 |
 | `store-assets` good / bad | exit 0 / exit 1（8 条发现） |
 | `palette --seed '#6750A4' --json` | light/dark 各 24 角色；与官方 MCU tonal-spot 逐角色 0 差异（7 个 seed × 2 模式校验） |
