@@ -4,7 +4,7 @@
 
 ## 1. 一句话现状
 
-安卓「做 + 优化 + 上架」作战手册已成型：7 轨技能文档（1,597 行 = SKILL.md 70 行 + references 1,527 行）、5 个零依赖命令行工具 + 1 个挑 JDK/SDK 的编译校验脚本、12 套原创风格（**12 套全部编译验证**）、30 条 Play 预检规则、101 个文件的 MIT 仓库。**内容与脚本已在本机（Android proot Ubuntu）验证；12 套 Theme.kt 均已逐套真编译通过（电脑端 8 套 + `scripts/compile-themes` 12/12，负对照有效），并接入 CI `theme-compile` job 每次 push 复跑、日志公开；真机帧率仍未验证**（本机无 adb 设备）。
+安卓「做 + 优化 + 上架」作战手册已成型：7 轨技能文档（1,597 行 = SKILL.md 70 行 + references 1,527 行）、5 个零依赖命令行工具 + 1 个挑 JDK/SDK 的编译校验脚本、12 套原创风格（**12 套全部编译验证**）、30 条 Play 预检规则、103 个文件的 MIT 仓库。**内容与脚本已在本机（Android proot Ubuntu）验证；12 套 Theme.kt 均已逐套真编译通过（电脑端 8 套 + `scripts/compile-themes` 12/12，负对照有效），并接入 CI `theme-compile` job 每次 push 复跑、日志公开；真机帧率仍未验证**（本机无 adb 设备）。
 
 ## 2. 已确认（本机实测，2026-12-13）
 
@@ -154,4 +154,4 @@ python3 scripts/palette --seed '#6750A4' --json
 
 ## 9. 回滚
 
-仓库无 git 历史时：改前整目录备份——Unix `cp -a android-stack android-stack.bak-$(date +%Y%m%d)`；Windows `Copy-Item -Recurse android-stack "android-stack.bak-$(Get-Date -Format yyyyMMdd)"`（或 `robocopy`）。本次已备份到 `_handoff_android\android-stack.bak-20261213-0216`。文档改动可单文件还原；若改了规则，三处一起回滚并跑测试。生成的 zip 在 `/sdcard/Download/DSH-Go/android-stack.zip`（手机端），电脑端解压后即可开工。
+仓库无 git 历史时：改前整目录备份——Unix `cp -a android-stack android-stack.bak-$(date +%Y%m%d)`；Windows `Copy-Item -Recurse android-stack "android-stack.bak-$(Get-Date -Format yyyyMMdd)"`（或 `robocopy`）。本次已备份到 `_handoff_android\android-stack.bak-20261213-0216`。文档改动可单文件还原；若改了规则，三处一起回滚并跑测试。生成的 zip 在 `/sdcard/Download/DSH-Go/android-stack.zip`（手机端，2026-12-13 最后一版 103 文件 / 229114 B），完整 git 历史在 `/sdcard/Download/DSH-Go/android-stack.bundle`；电脑端解压或 `git clone android-stack.bundle` 后即可开工。
