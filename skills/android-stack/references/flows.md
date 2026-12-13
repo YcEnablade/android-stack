@@ -34,7 +34,7 @@
 
 ## 2. Google Play Billing 实现要点
 
-依赖：**2026-08-31 起新应用与更新必须使用 Play Billing Library 8 或更高**（可申请延期至 2026-11-01），具体以[官方 release notes](https://developer.android.com/google/play/billing/release-notes)为准。8.0.0 发布于 2025-06-30，2025-12 已有 8.3.0；写死版本前先查 release notes。
+依赖：**2026-08-31 起新应用与更新必须使用 Play Billing Library 8 或更高**（PBL 8 的延期窗口已于 2026-11-01 截止，2026-12-13 复核；PBL 7 已不合规），具体以[官方 release notes](https://developer.android.com/google/play/billing/release-notes)为准。8.0.0 发布于 2025-06-30，2025-12 已有 8.3.0；写死版本前先查 release notes。
 
 ```kotlin
 dependencies {

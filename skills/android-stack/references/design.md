@@ -1,6 +1,6 @@
 # 安卓设计：Material 3 / Material You 落地手册
 
-先选风格，再写界面。12 套风格在 `styles/*.json`（其中 8 套的 Theme.kt 已编译验证），契约在 `styles/SCHEMA.md`；生成主题用 `scripts/compose-theme`，不要在 Composable 里手写 `Color(0xFF...)`、`fontSize = 17.sp` 这类魔法值。
+先选风格，再写界面。12 套风格在 `styles/*.json`（12 套的 Theme.kt 已由 CI 逐套真编译验证），契约在 `styles/SCHEMA.md`；生成主题用 `scripts/compose-theme`，不要在 Composable 里手写 `Color(0xFF...)`、`fontSize = 17.sp` 这类魔法值。
 
 ## 1. 24 个颜色角色：什么时候用哪个
 
@@ -86,7 +86,7 @@
 生成后的结构（`scripts/compose-theme` 输出，包名可配）：
 
 ```kotlin
-// 主题结构示意；本模板已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证（compose-theme 生成的 8 套 Theme.kt 全部通过）
+// 主题结构示意；本模板已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证（compose-theme 生成的 12 套 Theme.kt 全部通过）
 // Theme.kt
 private val LightColors = lightColorScheme(
     primary = Color(0xFF...), onPrimary = Color(0xFF...), /* ...24 角色 */
@@ -112,7 +112,7 @@ fun AppTheme(
 }
 ```
 
-用法与纪律（已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证，随 8 套 Theme.kt 一起通过编译；下为结构示意）：
+用法与纪律（已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证，随 12 套 Theme.kt 一起通过编译；下为结构示意）：
 
 ```kotlin
 AppTheme {
@@ -139,7 +139,7 @@ SCHEMA 的 24 色只回答「一个颜色是什么」，不回答「这个卡片
 | `TintTheme` | `iconTint` | 图标统一着色，切主题不用逐个改 |
 
 ```kotlin
-// 主题结构示意；本模板已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证（compose-theme 生成的 8 套 Theme.kt 全部通过）；结构对应 nowinandroid 的 Background.kt / Gradient.kt / Tint.kt
+// 主题结构示意；本模板已在 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 编译验证（compose-theme 生成的 12 套 Theme.kt 全部通过）；结构对应 nowinandroid 的 Background.kt / Gradient.kt / Tint.kt
 @Immutable
 data class BackgroundTheme(val color: Color = Color.Unspecified, val tonalElevation: Dp = Dp.Unspecified)
 val LocalBackgroundTheme = staticCompositionLocalOf { BackgroundTheme() }

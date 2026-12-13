@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
---------------------------------------------------------------------------------
-第三方素材（仅思路参考，未复制正文）见 docs/ATTRIBUTION.md；vendored 的
-material-color-utilities 按其原 Apache-2.0 许可分发，许可证保存在
-vendor/material-color-utilities/LICENSE。

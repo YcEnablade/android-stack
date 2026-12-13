@@ -22,7 +22,7 @@ python3 scripts/play-preflight <project> --strict   # 有 HIGH 也失败
 ### PLAY-B01 · HIGH · targetSdk 低于 Play 当前要求
 
 被拒原因：Play 每年上调最低 target API，未达标的更新会被拒收，老应用也会被逐步下架。
-改法：`android { defaultConfig { targetSdk = 36 } }`。当前要求（2026-08-31 起生效）：新应用与更新需 **API 36**，Wear OS / Android Automotive 为 35，Android TV / Android XR 为 34，可申请延期至 2026-11-01；数值以 [Play 官方 target API 要求](https://developer.android.com/google/play/requirements/target-sdk) 与 Console 提示为准。升级后回归通知权限、前台服务、精确闹钟、存储访问的行为变化。
+改法：`android { defaultConfig { targetSdk = 36 } }`。当前要求（2026-08-31 起生效）：新应用与更新需 **API 36**，Wear OS / Android Automotive 为 35，Android TV / Android XR 为 34，延期窗口已于 2026-11-01 截止（2026-12-13 复核），未升级的更新已无法提交；数值以 [Play 官方 target API 要求](https://developer.android.com/google/play/requirements/target-sdk) 与 Console 提示为准。升级后回归通知权限、前台服务、精确闹钟、存储访问的行为变化。
 
 ### PLAY-B02 · MEDIUM · 只配了 APK，未启用 App Bundle
 

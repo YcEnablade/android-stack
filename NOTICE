@@ -1,0 +1,21 @@
+android-stack
+Copyright (c) 2026 YcEnablade
+
+本仓库主体为 MIT 许可（见 LICENSE）。
+
+第三方素材与依赖声明
+====================
+
+1. material-color-utilities（Apache-2.0，桌面端 vendored 副本）
+   位置：vendor/material-color-utilities/
+   许可证在其目录内（LICENSE）。
+   用途：`scripts/palette` 调色计算的官方实现；未修改其源码，仅作为离线依赖。
+
+2. 设计/工程做法的参考来源（nowinandroid / compose-samples / animation-samples 等）
+   本仓库按安卓技术栈自行组织、改写与重写，不复制其正文与素材；
+   逐条来源、许可与落点登记在 docs/samples-map.md 与 docs/ATTRIBUTION.md。
+
+3. kotlin-footguns（GPL-3.0）仅作选题思路参考，未复制任何正文；
+   如你自行搬用其内容，需自行遵守 GPL-3.0。
+
+如你分发本仓库，请同时保留本 NOTICE 与 vendor 目录内的第三方许可证。

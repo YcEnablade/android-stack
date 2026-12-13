@@ -1,5 +1,7 @@
 # android-stack · 安卓应用作战手册
 
+[![ci](https://github.com/YcEnablade/android-stack/actions/workflows/ci.yml/badge.svg)](https://github.com/YcEnablade/android-stack/actions/workflows/ci.yml)
+
 给 AI 编码代理用的**安卓应用作战手册 + 命令行工具**：设计 token、Compose 主题生成、品牌色生成、动效映射、付费墙、商店页 ASO、市场调研、上架预检、推广视频，七轨一套。内容同时整合了 nowinandroid / compose-samples / animation-samples / material-color-utilities 的安卓真实做法。
 
 按「设计 / 动效 / 付费墙 / 商店页 / 市场数据 / 上架预检 / 推广视频」分轨组织，内容、规则与工具全部按安卓技术栈重写，不搬运任何第三方文章、设计文件、截图与数据集。整合来源见 [docs/samples-map.md](docs/samples-map.md)，与 iOS 侧同类项目的方法边界见 [docs/ios-reuse.md](docs/ios-reuse.md)，逐轨差距见 [docs/parity.md](docs/parity.md)，许可与免责见 [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)。**从手机或别的机器接手的电脑端 agent 先读 [docs/handoff.md](docs/handoff.md)**：编译、真机帧率、Play 实验这些必须用电脑做的活都在那排好了。
@@ -135,7 +137,7 @@ android-stack/
 
 风格是种子不是成品：上线前至少替换 primary 系与字体。契约见 [styles/SCHEMA.md](styles/SCHEMA.md)。
 
-12 套的 Theme.kt **全部真编译通过**：前 8 套在电脑端验过，后 4 套（`cobalt-fintech` / `retro-arcade` / `high-contrast-a11y` / `clay-earth`）由 `scripts/compile-themes` 于 2026-12-13 逐套塞进隔离 Compose 工程编译通过。这条校验现在由 CI 的 `theme-compile` job 每次 push 自动复跑，日志公开可查，不再依赖任何人的自述。
+12 套的 Theme.kt **全部真编译通过**，证据不靠任何人的自述：CI 的 `theme-compile` job 每次 push 都用 [`scripts/compile-themes`](scripts/compile-themes) 把 12 套逐套塞进隔离 Compose 工程真编译，再跑一次「故意写坏的 Kotlin」负对照，确认编译链路真的会报错；日志挂在 Actions 上，可点 [`theme-compile` 最近一次运行](https://github.com/YcEnablade/android-stack/actions/workflows/ci.yml) 复看。
 
 ## 30 条上架预检规则
 
@@ -162,24 +164,31 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 | `compose-theme styles/*.json`（12 套风格，`index.json` 是清单需排除） | 12/12 `coverage: full`，生成 12 个 Theme.kt |
 | `compose-theme --stringers 1password/DESIGN.md` | `coverage: full` |
 | `compose-theme --stringers 032c/DESIGN.md`（散文） | `coverage: partial`，抽 5 色 + M3 字阶补齐，不崩 |
-| **8 套 Theme.kt 真编译**（2026-12-13，电脑端 JDK 17.0.13 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + material3 1.3.1） | **8/8 PASS**：逐套 `gradle :app:compileDebugKotlin --rerun-tasks` 强制重编译，每套 6–15s、0 个 `e:`；负对照（故意写坏的 Kotlin）以 3 条报错 FAIL，证明编译链路真实执行（逐套日志含本机路径，未随仓库发布）。 |
 | **CI 全绿**（2026-12-13，GitHub Actions run [49072120201](https://github.com/YcEnablade/android-stack/actions/runs/49072120201)，提交 `f0a267e`） | `测试与 CLI 冒烟`、`palette（node 22）`、`Theme.kt 真编译` 三个 job 全部 success；`theme-compile` 实跑 **12/12 PASS** + 负对照 `PASS(rc=1, e:=1)`，日志/摘要公开可查 |
 | **12 套 Theme.kt 真编译**（2026-12-13，`scripts/compile-themes`，Linux JDK 17.0.21 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + Compose 1.7.5 / material3 1.3.1 / compileSdk 35） | **12/12 PASS**，0 个 `e:`（首套含依赖下载 299s，其余 18–37s）；负对照注入 `Int = "字符串"` 后**恰好 1 条** `e: Initializer type mismatch`，编译真失败。CI `theme-compile` job 每次 push 复跑同一脚本，结果写进 job summary。 |
 | `store-assets` good / bad | exit 0 / exit 1（8 条发现） |
 | `palette --seed '#6750A4' --json` | light/dark 各 24 角色；与官方 MCU tonal-spot 逐角色 0 差异（7 个 seed × 2 模式校验） |
 | `palette --contrast` | 6 个正文对全部 ≥4.5（light onSurface/surface 16.20） |
 | `palette --style-out` → `compose-theme` | coverage full，生成 Theme.kt |
-| `docs/official-refs.md` 30 条官方链接 | 本机直接 curl 全部 200（2026-12-13 核对） |
+| `docs/official-refs.md` 30 条官方链接 | 2026-12-13 本机能直连时 curl 全部 200；但 `developer.android.com` 在部分网络/地区不可达（同日晚些时候本机复测该域返回 000），返回 000 属网络问题，可换 `support.google.com`/代理复核，规则以 Play Console 实时提示为准 |
 | `docs/handoff.md` | 电脑端接手队列 P0–P4 + 验收命令，README 已链接 |
 | `bash scripts/fps-collect.sh --help` / 无 adb 时 | 帮助可读；无 adb 退出码 3、stderr 提示（预期行为） |
 | `docs/perf-baseline.md` / `docs/aso-experiments.md` | 协议与模板就绪；实测数值与 Play 数据待电脑端填（`docs/handoff.md` P1/P2） |
 | 全仓库 markdown 链接 | 0 broken（含 docs/ 与 references/） |
 
+## 现状与局限（2026-12-13 复核）
+
+- **新项目、单一维护者**：仓库 2026-12 才公开，目前没有 star / fork / 外部 issue——这不代表内容被验证过，只代表还没等到第三方来碰。欢迎直接开 issue 指出过期政策、跑不通的命令或写错的数值。
+- **数据类项仍是空模板**：真机帧率基线（`docs/perf-baseline.md`）与 Play 商店实验（`docs/aso-experiments.md`）只有协议与表头，实测数值要电脑端跑完才有。
+- **规则有时效**：30 条预检规则是 Play 公开政策的工程化摘要，政策每年调整（targetSdk、Billing、Data safety 都在变）；发现过期就改 `rules/play-preflight-rules.json` + `references/preflight.md` + 脚本三处并跑测试。
+- **官方链接可达性看网络**：`developer.android.com` 在部分网络不可达，链接复检失败不等于链接失效；本仓库的「curl 全部 200」是在能直连的时段测的。
+- **编译证据现在可自查**：README 不再依赖「某台电脑上编过」的自述——CI 每次 push 都会把 12 套 `Theme.kt` 重新生成并真编译，失败即红，日志与 job summary 公开。
+
 ## 边界（明确不做）
 
 - 不搬运 stringers.io 的付费数据、文章、截图、814 条视频素材；不调用其私有 API。
 - 不内置 300 套设计（版权 + 散文格式无法机械转写），内置 12 套原创种子 + 转换器 + 任意品牌色生成器。
-- Kotlin 编译：**12 套 Theme.kt 全部验证通过**——前 8 套在电脑端、后 4 套由 `scripts/compile-themes` 于 2026-12-13 逐套编译（12/12 PASS，负对照有效），且 CI `theme-compile` job 持续复跑，日志公开；`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/handoff.md](docs/handoff.md)。
+- Kotlin 编译：**12 套 Theme.kt 全部验证通过**——`scripts/compile-themes` 把每一套生成物塞进隔离 Compose 工程逐套真编译，并接入 CI `theme-compile` job 每次 push 复跑（日志与 job summary 公开）；负对照注入坏 Kotlin 后编译确实失败，证明链路真的执行。`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/handoff.md](docs/handoff.md)。
 - kotlin-footguns 为 GPL-3.0，只作选题思路参考，未复制其正文；若你自行搬用其内容，需遵守 GPL-3.0。
 - 不做实时榜单承诺；市场数据必须现场采集并注明日期。
 - 规则是 Play 公开政策的工程化摘要，不是法律意见，提交前以 Play Console 实时提示为准。
