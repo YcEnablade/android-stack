@@ -184,7 +184,7 @@ def node_binary() -> str:
     node = shutil.which("node")
     if not node:
         raise PaletteError(
-            "找不到 node（>=18）。请先安装：apt-get install -y nodejs，"
+            "找不到 node（>=22.15）。请先安装：apt-get install -y nodejs，"
             "或从 https://nodejs.org/ 安装后重试。"
         )
     try:
@@ -194,9 +194,13 @@ def node_binary() -> str:
     version = (out.stdout or out.stderr or "").strip()
     match = re.match(r"^v(\d+)\.", version)
     if out.returncode != 0 or not match:
-        raise PaletteError(f"无法识别 node 版本（输出 {version!r}），请安装 Node >= 18。")
-    if int(match.group(1)) < 18:
-        raise PaletteError(f"node 版本过低（{version}），需要 >= 18。请升级 Node。")
+        raise PaletteError(f"无法识别 node 版本（输出 {version!r}），请安装 Node >= 22.15。")
+    major, minor = int(match.group(1)), int(re.match(r"^v\d+\.(\d+)", version).group(1))
+    if (major, minor) < (22, 15):
+        raise PaletteError(
+            f"node 版本过低（{version}），需要 >= 22.15（脚本用到 module.registerHooks）。"
+            "请升级 Node：https://nodejs.org/ 或 nvm install 22。"
+        )
     return node
 
 

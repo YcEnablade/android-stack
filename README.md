@@ -32,7 +32,7 @@
 
 ## 快速开始
 
-**环境要求**：Python ≥ 3.10（跑脚本与测试，零第三方依赖）；Node ≥ 18（仅 `scripts/palette` 用，vendor 已内置，不需要 `npm install`）；不需要 JDK / Android SDK——生成的是 `Theme.kt` 源码，编译在你自己的 Android 工程里做。
+**环境要求**：Python ≥ 3.10（跑脚本与测试，零第三方依赖）；Node ≥ 22.15（仅 `scripts/palette` 用，`module.registerHooks` 需要，vendor 已内置，不需要 `npm install`）；不需要 JDK / Android SDK——生成的是 `Theme.kt` 源码，编译在你自己的 Android 工程里做。
 
 ```bash
 # 1. 选一套风格，生成 Compose 主题
@@ -64,7 +64,7 @@ bash scripts/compile-themes --dry-run          # 只生成与搭工程，不调 
 bash scripts/compile-themes --only m3-baseline # 只验一套
 ```
 
-四个 Python 脚本（play-preflight / compose-theme / palette / store-assets）都是 **标准库、零第三方依赖**（PyYAML 可选，缺失时自动降级）；`scripts/palette` 需要本机有 Node ≥18（官方 material-color-utilities 已 vendored，离线可用）。`scripts/compile-themes` 是唯一需要 JDK / Android SDK 的脚本，它只校验生成物，不改动 `compose-theme` 的模板。
+四个 Python 脚本（play-preflight / compose-theme / palette / store-assets）都是 **标准库、零第三方依赖**（PyYAML 可选，缺失时自动降级）；`scripts/palette` 需要本机有 Node ≥22.15（官方 material-color-utilities 已 vendored，离线可用）。`scripts/compile-themes` 是唯一需要 JDK / Android SDK 的脚本，它只校验生成物，不改动 `compose-theme` 的模板。
 
 ## 目录
 

@@ -58,7 +58,7 @@ jobs:
           echo "assets bad rc=$rc"; test "$rc" -eq 1
 
   palette:
-    name: palette（node 18 + python 3.12）
+    name: palette（node 22 + python 3.12）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +67,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
-          node-version: "18"
+          node-version: "22"
 
       - name: 单元测试（含 palette 用例）
         run: python3 -m unittest discover -s tests -v

@@ -10,7 +10,7 @@
 
 | 项 | 结果 |
 |---|---|
-| `python3 -m unittest discover -s tests -v` | **64 tests OK**（Node ≥18 在 PATH 时 0 skip；否则 `OK (skipped=14)`；见第 7 节，电脑端改完要复跑） |
+| `python3 -m unittest discover -s tests -v` | **64 tests OK**（Node ≥22.15 在 PATH 时 0 skip；否则 `OK (skipped=14)`；见第 7 节，电脑端改完要复跑） |
 | `play-preflight tests/fixtures/bad-app` | exit 1，命中 30/30 条规则 |
 | `play-preflight tests/fixtures/clean-app --strict` | exit 0，0 findings |
 | `compose-theme styles/*.json`（`index.json` 是清单，需排除） | 12/12 coverage full，生成 12 个 Theme.kt |
@@ -38,7 +38,7 @@
 | Android SDK | 无 | SDK Platform 35 + Build-Tools 35 + `ANDROID_HOME` |
 | Gradle | 无 | 8.7+，或直接用 Android Studio |
 | adb / 真机 | 无 | adb + 一台 60Hz、一台 120Hz 设备（低端机最好也有一台） |
-| Node / Python | 有（node 24 / python 3） | 需自备（node ≥18、python ≥3.10）；注意 `python` 可能是 WindowsApps 存根（exit 9009），用 `python3` 或真实解释器 |
+| Node / Python | 有（node 24 / python 3） | 需自备（node ≥22.15、python ≥3.10）；注意 `python` 可能是 WindowsApps 存根（exit 9009），用 `python3` 或真实解释器 |
 | 网络 | 手机已开 VPN，Google 直连可用 | 常规网络即可 |
 
 ## 5. 文件地图
