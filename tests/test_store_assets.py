@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "store-assets"
+
+
+
+def _child_env(extra=None):
+    """子进程强制 UTF-8 输出，避免 Windows 下 cp936 解码导致中文断言失败。"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    if extra:
+        env.update(extra)
+    return env
 ASSETS = ROOT / "tests" / "fixtures" / "assets"
 
 
@@ -21,6 +33,9 @@ def run(*args):
         [sys.executable, str(SCRIPT), *args],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_child_env(),
         cwd=str(ROOT),
         timeout=60,
     )

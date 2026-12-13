@@ -17,6 +17,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PALETTE = ROOT / "scripts" / "palette"
+
+
+
+def _child_env(extra=None):
+    """子进程强制 UTF-8 输出，避免 Windows 下 cp936 解码导致中文断言失败。"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    if extra:
+        env.update(extra)
+    return env
 COMPOSE = ROOT / "scripts" / "compose-theme"
 
 COLOR_ROLES = [
@@ -34,7 +45,7 @@ def node_available():
     if not node:
         return False
     try:
-        out = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=20)
+        out = subprocess.run([node, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=_child_env(), timeout=20)
     except (OSError, subprocess.TimeoutExpired):
         return False
     match = re.match(r"^v(\d+)\.", (out.stdout or "").strip())
@@ -45,8 +56,8 @@ def run_palette(*args, env=None):
     """跑 palette，返回 (exit_code, stdout, stderr)。"""
     proc = subprocess.run(
         [sys.executable, str(PALETTE), *args],
-        capture_output=True, text=True, timeout=180,
-        env=env, cwd=str(ROOT),
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        env=_child_env(env), cwd=str(ROOT),
     )
     return proc.returncode, proc.stdout, proc.stderr
 
@@ -162,7 +173,8 @@ class PaletteTest(unittest.TestCase):
             themes = Path(tmp) / "themes"
             proc = subprocess.run(
                 [sys.executable, str(COMPOSE), str(style), "--out", str(themes), "--json"],
-                capture_output=True, text=True, timeout=180, cwd=str(ROOT),
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=_child_env(), cwd=str(ROOT),
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             result = json.loads(proc.stdout)["results"][0]
