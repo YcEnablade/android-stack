@@ -88,3 +88,44 @@ jobs:
           python3 scripts/palette --seed '#6750A4' --style-out /tmp/seed-style.json
           python3 scripts/compose-theme /tmp/seed-style.json --out /tmp/gen --json > /tmp/seed-report.json
           python3 -c "import json;d=json.load(open('/tmp/seed-report.json'));assert d['results'][0]['coverage']=='full',d"
+
+  theme-compile:
+    name: Theme.kt 真编译（12 套 + 负对照）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 安装 Android SDK（Platform 35 + Build-Tools 35）
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      # 逐套生成 Theme.kt → 放进隔离 Compose 工程 → 强制重编译 → 统计 e:；
+      # 最后故意写坏一处 Kotlin，必须编不过，否则判定这条校验不可信。
+      - name: 逐套编译
+        run: |
+          bash scripts/compile-themes \
+            --work "$RUNNER_TEMP/theme-check" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: 失败时上传编译日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: theme-compile-logs
+          path: ${{ runner.temp }}/theme-check/logs
+          if-no-files-found: warn

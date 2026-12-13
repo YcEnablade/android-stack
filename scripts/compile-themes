@@ -1,0 +1,309 @@
+#!/usr/bin/env bash
+# 逐套生成 Theme.kt 并真编译，最后跑一次负对照。
+#
+# 这是「生成的 Kotlin 到底编不编得过」的自动判定：每套风格单独放进一个隔离的
+# Compose 工程，强制重编译，统计 e: 报错；再故意写坏一处 Kotlin，确认编译链
+# 路真的会 FAIL（防止「什么都没编」也算通过）。
+#
+# 依赖：JDK 17、Android SDK（platforms;android-35 + build-tools;35.0.0）、
+#       Gradle 8.7+（8.9 为验证版本）、python3、bash 4+。
+#
+# 用法：
+#   bash scripts/compile-themes                     # 全量 12 套 + 负对照
+#   bash scripts/compile-themes --only m3-baseline  # 只编一套
+#   bash scripts/compile-themes --dry-run           # 只生成与搭工程，不调 Gradle
+#   bash scripts/compile-themes --summary "$GITHUB_STEP_SUMMARY"
+#
+# 退出码：0 全部通过；1 有套失败或负对照未失败；3 参数/环境错误。
+set -uo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+WORK=""
+GRADLE_BIN="${GRADLE:-gradle}"
+PYTHON_BIN="${PYTHON:-python3}"
+SUMMARY=""
+ONLY=""
+DRY_RUN=0
+MIN_SDK_FOR_CHECK=35
+
+usage() {
+  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --work) WORK="${2:-}"; shift 2 ;;
+    --gradle) GRADLE_BIN="${2:-}"; shift 2 ;;
+    --python) PYTHON_BIN="${2:-}"; shift 2 ;;
+    --summary) SUMMARY="${2:-}"; shift 2 ;;
+    --only) ONLY="${2:-}"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) echo "未知参数：$1（--help 看用法）" >&2; usage 3 ;;
+  esac
+done
+
+die() { echo "错误：$*" >&2; exit 3; }
+
+[[ -d "$ROOT/styles" ]] || die "找不到 $ROOT/styles，脚本要在仓库内运行"
+command -v "$PYTHON_BIN" >/dev/null 2>&1 || die "找不到 python3"
+[[ -n "$WORK" ]] || WORK=$(mktemp -d "${TMPDIR:-/tmp}/android-stack-themes.XXXXXX")
+mkdir -p "$WORK"
+WORK=$(cd "$WORK" && pwd)
+GEN="$WORK/gen"
+PROJ="$WORK/project"
+SRC="$PROJ/app/src/main/java"
+LOG_DIR="$WORK/logs"
+rm -rf "$GEN" "$LOG_DIR"
+mkdir -p "$GEN" "$LOG_DIR"
+
+# ---- 1. 收集风格（index.json 是清单，不是风格） ----
+shopt -s nullglob
+styles=()
+for f in "$ROOT"/styles/*.json; do
+  slug=$(basename "$f" .json)
+  [[ "$slug" == "index" ]] && continue
+  [[ -n "$ONLY" && "$slug" != "$ONLY" ]] && continue
+  styles+=("$f")
+done
+shopt -u nullglob
+[[ ${#styles[@]} -gt 0 ]] || die "styles/ 下没有可用风格"
+
+echo "仓库：$ROOT"
+echo "工作目录：$WORK"
+echo "风格数：${#styles[@]}"
+echo
+
+# ---- 2. 生成（缺色/坏 token 在这里就该红，不必等 Gradle） ----
+if ! "$PYTHON_BIN" "$ROOT/scripts/compose-theme" "${styles[@]}" --out "$GEN" --json > "$LOG_DIR/generate.json"; then
+  echo "生成阶段失败：" >&2
+  cat "$LOG_DIR/generate.json" >&2
+  exit 1
+fi
+"$PYTHON_BIN" - "$LOG_DIR/generate.json" <<'PY' || exit 1
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+bad = [r for r in d["results"] if r["coverage"] != "full"]
+for r in d["results"]:
+    print(f"  生成 {r['slug']:<22} coverage={r['coverage']:<7} 缺省键={len(r['missing'])}")
+if bad:
+    print("存在 coverage 非 full 的风格：", [r["slug"] for r in bad], file=sys.stderr)
+    sys.exit(1)
+PY
+echo
+
+# ---- 3. 搭一个最小 Compose 工程 ----
+mkdir -p "$PROJ/app/src/main" "$SRC" "$PROJ/app/src/main/res/values"
+cat > "$PROJ/settings.gradle.kts" <<'EOF'
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "theme-compile-check"
+include(":app")
+EOF
+
+cat > "$PROJ/build.gradle.kts" <<'EOF'
+plugins {
+    id("com.android.application") version "8.7.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+}
+EOF
+
+cat > "$PROJ/gradle.properties" <<'EOF'
+org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+org.gradle.caching=true
+android.useAndroidX=true
+android.nonTransitiveRClass=true
+kotlin.code.style=official
+EOF
+
+cat > "$PROJ/app/build.gradle.kts" <<'EOF'
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "com.androidstack.themecheck"
+    compileSdk = 35
+    buildToolsVersion = "35.0.0"
+
+    defaultConfig {
+        applicationId = "com.androidstack.themecheck"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "1.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    implementation("androidx.compose.runtime:runtime:1.7.5")
+    implementation("androidx.compose.ui:ui:1.7.5")
+    implementation("androidx.compose.foundation:foundation:1.7.5")
+    implementation("androidx.compose.material3:material3:1.3.1")
+}
+EOF
+
+cat > "$PROJ/app/src/main/AndroidManifest.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+EOF
+
+printf '<resources />\n' > "$PROJ/app/src/main/res/values/empty.xml"
+
+SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -n "$SDK_DIR" ]]; then
+  printf 'sdk.dir=%s\n' "$SDK_DIR" > "$PROJ/local.properties"
+else
+  echo "警告：未设置 ANDROID_HOME / ANDROID_SDK_ROOT，Gradle 可能找不到 SDK" >&2
+fi
+
+# ---- 4. 环境体检 ----
+if [[ $DRY_RUN -eq 0 ]]; then
+  command -v "$GRADLE_BIN" >/dev/null 2>&1 || die "找不到 gradle（--gradle 指定路径，或先装 Gradle 8.7+）"
+  [[ -n "$SDK_DIR" ]] || die "需要 ANDROID_HOME 指向 Android SDK（platforms;android-$MIN_SDK_FOR_CHECK）"
+  java -version 2>&1 | head -1 | sed 's/^/  java: /'
+  echo "  gradle: $("$GRADLE_BIN" --version 2>/dev/null | sed -n 's/^Gradle //p' | head -1)"
+  echo "  sdk: $SDK_DIR"
+  echo
+fi
+
+# ---- 5. 逐套编译 ----
+results="$WORK/results.tsv"
+: > "$results"
+
+compile_once() {          # $1=log, 其余为 gradle 参数
+  local log="$1"; shift
+  ( cd "$PROJ" && "$GRADLE_BIN" :app:compileDebugKotlin --rerun-tasks --console=plain "$@" ) > "$log" 2>&1
+  local rc=$?
+  local errs
+  errs=$(grep -c '^e: ' "$log" 2>/dev/null || true)
+  echo "${rc:-1} ${errs:-0}"
+}
+
+idx=0
+for style in "${styles[@]}"; do
+  slug=$(basename "$style" .json)
+  theme="$GEN/$slug/Theme.kt"
+  if [[ ! -f "$theme" ]]; then
+    printf '%s\t%s\t%s\t%s\t%s\n' "$idx" "$slug" "MISSING" "-" "没生成出 Theme.kt" >> "$results"
+    continue
+  fi
+
+  pkg=$(sed -n 's/^package \(.*\)$/\1/p' "$theme" | head -1)
+  [[ -n "$pkg" ]] || pkg="com.androidstack.theme.$slug"
+  pkg_path=${pkg//./\/}
+
+  rm -rf "$SRC"/*
+  mkdir -p "$SRC/$pkg_path"
+  cp "$theme" "$SRC/$pkg_path/Theme.kt"
+
+  idx=$((idx + 1))
+  if [[ $DRY_RUN -eq 1 ]]; then
+    printf '%s\t%s\t%s\t%s\t%s\n' "$idx" "$slug" "DRY" "-" "$pkg" >> "$results"
+    printf '  [%02d/%02d] %-22s 已放入 %s\n' "$idx" "${#styles[@]}" "$slug" "$pkg_path"
+    continue
+  fi
+
+  start=$SECONDS
+  read -r rc errs <<< "$(compile_once "$LOG_DIR/$slug.log")"
+  dur=$((SECONDS - start))
+  if [[ "$rc" == "0" && "${errs:-0}" == "0" ]]; then
+    status="PASS"
+  else
+    status="FAIL(rc=$rc, e:=$errs)"
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$idx" "$slug" "$status" "${dur}s" "$pkg" >> "$results"
+  printf '  [%02d/%02d] %-22s %-16s %ss\n' "$idx" "${#styles[@]}" "$slug" "$status" "$dur"
+done
+
+# ---- 6. 负对照：写坏一处，必须编不过 ----
+neg_status="-"
+if [[ $DRY_RUN -eq 0 ]]; then
+  first_slug=$(basename "${styles[0]}" .json)
+  theme="$GEN/$first_slug/Theme.kt"
+  pkg=$(sed -n 's/^package \(.*\)$/\1/p' "$theme" | head -1)
+  pkg_path=${pkg//./\/}
+  rm -rf "$SRC"/*
+  mkdir -p "$SRC/$pkg_path"
+  { cat "$theme"; printf '\nprivate val brokenControl: Int = "这里故意不是 Int"\n'; } > "$SRC/$pkg_path/Theme.kt"
+  read -r neg_rc neg_errs <<< "$(compile_once "$LOG_DIR/negative-control.log")"
+  if [[ "$neg_rc" != "0" && "${neg_errs:-0}" -gt 0 ]]; then
+    neg_status="PASS(rc=$neg_rc, e:=$neg_errs)"
+  else
+    neg_status="FAIL(rc=$neg_rc, e:=$neg_errs) —— 编译链路没真正执行"
+  fi
+  printf '  负对照（故意写坏的 Kotlin）：%s\n' "$neg_status"
+fi
+
+# ---- 7. 汇总 ----
+total=0; passed=0; failed=0
+while IFS=$'\t' read -r i s st d p; do
+  total=$((total + 1))
+  case "$st" in
+    PASS|DRY) passed=$((passed + 1)) ;;
+    *) failed=$((failed + 1)) ;;
+  esac
+done < "$results"
+
+echo
+echo "==== 汇总 ===="
+printf '%-4s %-22s %-20s %-6s %s\n' "#" "slug" "结果" "用时" "包名"
+while IFS=$'\t' read -r i s st d p; do
+  printf '%-4s %-22s %-20s %-6s %s\n' "$i" "$s" "$st" "$d" "$p"
+done < "$results"
+printf '通过 %d / %d\n' "$passed" "$total"
+[[ "$neg_status" == - ]] || printf '负对照：%s\n' "$neg_status"
+
+if [[ -n "$SUMMARY" ]]; then
+  {
+    echo "### Theme.kt 真编译（${#styles[@]} 套 + 负对照）"
+    echo
+    echo "| # | slug | 结果 | 用时 |"
+    echo "|---|---|---|---|"
+    while IFS=$'\t' read -r i s st d p; do
+      echo "| $i | \`$s\` | $st | $d |"
+    done < "$results"
+    echo "| — | 负对照 | $neg_status | — |"
+    echo
+    echo "工具链：$(java -version 2>&1 | head -1)"
+  } >> "$SUMMARY"
+fi
+
+if [[ $failed -gt 0 ]]; then
+  echo "有 $failed 套没编过，日志在 $LOG_DIR" >&2
+  exit 1
+fi
+if [[ $DRY_RUN -eq 0 && "$neg_status" != PASS* ]]; then
+  echo "负对照没有以编译错误失败，说明这条校验不可信（日志 $LOG_DIR/negative-control.log）" >&2
+  exit 1
+fi
+[[ $DRY_RUN -eq 1 ]] && echo "（--dry-run：只验证生成与工程结构，未调用 Gradle）"
+exit 0

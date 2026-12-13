@@ -85,7 +85,17 @@ class RepoLayoutTest(unittest.TestCase):
         self.assertTrue((ROOT / "scripts" / "play-preflight").is_file())
         self.assertTrue((ROOT / "scripts" / "compose-theme").is_file())
         self.assertTrue((ROOT / "scripts" / "store-assets").is_file())
+        self.assertTrue(
+            (ROOT / "scripts" / "compile-themes").is_file(),
+            "scripts/compile-themes 是 Theme.kt 编译校验入口，删了 CI 的 theme-compile job 会红",
+        )
         self.assertGreaterEqual(len(list((ROOT / "styles").glob("*.json"))), 8)
+
+    def test_ci_keeps_theme_compile_job(self) -> None:
+        """编译校验必须留在 CI 里：job 被删或不再调用脚本都算退化。"""
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("theme-compile:", ci, "CI 缺少 theme-compile job")
+        self.assertIn("scripts/compile-themes", ci, "CI 没有调用 scripts/compile-themes")
 
     def test_readme_mentions_core_entrypoints(self) -> None:
         text = README_MD.read_text(encoding="utf-8")

@@ -55,11 +55,16 @@ python3 scripts/play-preflight ./my-app --strict   # 有 HIGH 也失败，适合
 # 5. 校验商店素材与文案
 python3 scripts/store-assets ./assets --metadata ./fastlane/metadata/android --json
 
-# 6. 跑测试（全量；当前 62 个用例，见第 7 节）
+# 6. 跑测试（全量；当前 64 个用例，见第 7 节）
 python3 -m unittest discover -s tests -v
+
+# 7. 校验生成的 Theme.kt 真能编译（可选，需 JDK 17 + Android SDK 35 + Gradle 8.7+）
+bash scripts/compile-themes                    # 12 套逐套编译 + 负对照
+bash scripts/compile-themes --dry-run          # 只生成与搭工程，不调 Gradle
+bash scripts/compile-themes --only m3-baseline # 只验一套
 ```
 
-四个 Python 脚本（play-preflight / compose-theme / palette / store-assets）都是 **标准库、零第三方依赖**（PyYAML 可选，缺失时自动降级）；`scripts/palette` 需要本机有 Node ≥18（官方 material-color-utilities 已 vendored，离线可用）。
+四个 Python 脚本（play-preflight / compose-theme / palette / store-assets）都是 **标准库、零第三方依赖**（PyYAML 可选，缺失时自动降级）；`scripts/palette` 需要本机有 Node ≥18（官方 material-color-utilities 已 vendored，离线可用）。`scripts/compile-themes` 是唯一需要 JDK / Android SDK 的脚本，它只校验生成物，不改动 `compose-theme` 的模板。
 
 ## 目录
 
@@ -91,6 +96,7 @@ android-stack/
 │   ├── compose-theme       # token → Compose Theme.kt；含 stringers 兼容
 │   ├── palette             # 品牌色 → 24 个 M3 角色 → style JSON
 │   ├── store-assets        # 图标/feature graphic/截图/fastlane 文案规格校验
+│   ├── compile-themes      # Theme.kt 真编译校验：逐套塞进隔离工程编译 + 负对照
 │   └── fps-collect.sh      # 真机帧率采集：gfxinfo framestats 3 轮 → P50/P90/P95/janky%
 ├── vendor/material-color-utilities/  # 官方色板实现（Apache-2.0，已裁剪）
 └── tests/                  # unittest + fixtures（坏工程、干净工程、素材、文档一致性）
@@ -129,7 +135,7 @@ android-stack/
 
 风格是种子不是成品：上线前至少替换 primary 系与字体。契约见 [styles/SCHEMA.md](styles/SCHEMA.md)。
 
-前 8 套的 Theme.kt 已在电脑端真编译通过；后 4 套（`cobalt-fintech` / `retro-arcade` / `high-contrast-a11y` / `clay-earth`）由同一契约与 `scripts/compose-theme` 生成、本机 `coverage: full`，**尚未编译**——电脑端把它们加进 `LeadCompileAll.ps1` 再跑一轮即可（见 [docs/handoff.md](docs/handoff.md) P3）。
+12 套的 Theme.kt **全部真编译通过**：前 8 套在电脑端验过，后 4 套（`cobalt-fintech` / `retro-arcade` / `high-contrast-a11y` / `clay-earth`）由 `scripts/compile-themes` 于 2026-12-13 逐套塞进隔离 Compose 工程编译通过。这条校验现在由 CI 的 `theme-compile` job 每次 push 自动复跑，日志公开可查，不再依赖任何人的自述。
 
 ## 30 条上架预检规则
 
@@ -149,7 +155,7 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 
 | 项 | 结果 |
 |---|---|
-| `python3 -m unittest discover -s tests -v` | **62 tests OK** |
+| `python3 -m unittest discover -s tests -v` | **64 tests OK** |
 | `play-preflight tests/fixtures/bad-app --json` | exit 1，命中 **30/30** 个规则 ID |
 | `play-preflight tests/fixtures/clean-app --json` | exit 0，0 findings（`--strict` 也 0） |
 | `play-preflight tests/fixtures/bad-app --strict` | exit 2 |
@@ -157,6 +163,7 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 | `compose-theme --stringers 1password/DESIGN.md` | `coverage: full` |
 | `compose-theme --stringers 032c/DESIGN.md`（散文） | `coverage: partial`，抽 5 色 + M3 字阶补齐，不崩 |
 | **8 套 Theme.kt 真编译**（2026-12-13，电脑端 JDK 17.0.13 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + material3 1.3.1） | **8/8 PASS**：逐套 `gradle :app:compileDebugKotlin --rerun-tasks` 强制重编译，每套 6–15s、0 个 `e:`；负对照（故意写坏的 Kotlin）以 3 条报错 FAIL，证明编译链路真实执行（逐套日志含本机路径，未随仓库发布）。 |
+| **12 套 Theme.kt 真编译**（2026-12-13，`scripts/compile-themes`，Linux JDK 17.0.21 + Gradle 8.9 + AGP 8.7.3 + Kotlin 2.0.21 + Compose 1.7.5 / material3 1.3.1 / compileSdk 35） | **12/12 PASS**，0 个 `e:`（首套含依赖下载 299s，其余 18–37s）；负对照注入 `Int = "字符串"` 后**恰好 1 条** `e: Initializer type mismatch`，编译真失败。CI `theme-compile` job 每次 push 复跑同一脚本，结果写进 job summary。 |
 | `store-assets` good / bad | exit 0 / exit 1（8 条发现） |
 | `palette --seed '#6750A4' --json` | light/dark 各 24 角色；与官方 MCU tonal-spot 逐角色 0 差异（7 个 seed × 2 模式校验） |
 | `palette --contrast` | 6 个正文对全部 ≥4.5（light onSurface/surface 16.20） |
@@ -171,7 +178,7 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 
 - 不搬运 stringers.io 的付费数据、文章、截图、814 条视频素材；不调用其私有 API。
 - 不内置 300 套设计（版权 + 散文格式无法机械转写），内置 12 套原创种子 + 转换器 + 任意品牌色生成器。
-- Kotlin 编译：**已在本机（电脑端）验证**——8 套 Theme.kt 于 2026-12-13 用 Kotlin 2.0.21 + material3 1.3.1 逐套真编译全部 PASS（编译证据未随仓库发布）；`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/handoff.md](docs/handoff.md)。
+- Kotlin 编译：**12 套 Theme.kt 全部验证通过**——前 8 套在电脑端、后 4 套由 `scripts/compile-themes` 于 2026-12-13 逐套编译（12/12 PASS，负对照有效），且 CI `theme-compile` job 持续复跑，日志公开；`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/handoff.md](docs/handoff.md)。
 - kotlin-footguns 为 GPL-3.0，只作选题思路参考，未复制其正文；若你自行搬用其内容，需遵守 GPL-3.0。
 - 不做实时榜单承诺；市场数据必须现场采集并注明日期。
 - 规则是 Play 公开政策的工程化摘要，不是法律意见，提交前以 Play Console 实时提示为准。

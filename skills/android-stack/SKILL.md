@@ -36,8 +36,9 @@ description: 当用户要做、优化或上架安卓应用时使用。覆盖安�
 | 路径 | 作用 |
 |---|---|
 | `rules/play-preflight-rules.json` | 30 条上架预检规则的唯一事实来源（id / severity / title / fix），`references/preflight.md` 与脚本都对齐它 |
-| `styles/*.json` | 12 套内置风格 token（其中 8 套的 `Theme.kt` 已编译验证，跑 `ls styles/*.json` 看清单），契约见 `styles/SCHEMA.md` |
+| `styles/*.json` | 12 套内置风格 token（12 套的 `Theme.kt` 均已编译验证，跑 `ls styles/*.json` 看清单），契约见 `styles/SCHEMA.md` |
 | `scripts/compose-theme` | 把风格 JSON 生成为 Compose 的 `Theme.kt`（lightColorScheme / darkColorScheme / Typography / Shapes / AppTheme） |
+| `scripts/compile-themes` | 把 12 套 `Theme.kt` 逐套塞进隔离 Compose 工程真编译 + 负对照（需 JDK 17 / Android SDK 35 / Gradle 8.7+；CI 每次 push 复跑） |
 | `scripts/play-preflight` | 30 条规则检测器，支持 Android 原生、Expo、Flutter；输出文本或 `--json` |
 | `scripts/store-assets` | 校验图标、feature graphic、截图、商店文案的规格与字符数 |
 
