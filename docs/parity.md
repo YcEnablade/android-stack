@@ -74,7 +74,7 @@
 
 > 2026-12 整合后的状态：品牌色生成（palette）、平板断点、无障碍、Compose 实现细节（code.md）、主题分层与架构（nowinandroid）、关键屏动效（compose-samples / animation-samples）已补；剩余缺口如下。
 
-1. **高（本机无法完成）**：动效帧率实测基线——协议、采集脚本（`scripts/fps-collect.sh`）与待填基线表已给（[perf-baseline.md](perf-baseline.md)），**数值仍需真机**；执行顺序见 [handoff.md](handoff.md)。
+1. **高（本机无法完成）**：动效帧率实测基线——协议、采集脚本（`scripts/fps-collect.sh`）与待填基线表已给（[perf-baseline.md](perf-baseline.md)），**数值仍需真机**；执行顺序见 [status.md](status.md)。
 2. **已补模板**：Play 商店页实验——截图顺序 3 套、标题/短描述变体规则、样本量与判定标准见 [aso-experiments.md](aso-experiments.md)；`play.google.com` 抓取工具仍未做（合规 + 非必需）。
 3. **中**：更多风格种子（目标 20+ 套）：现有 12 套 + 任意品牌色一键生成（`scripts/palette`），但成品风格包仍少。
 4. **中**：付费墙组件（Compose 版 paywall 模板）——`references/flows.md` 有 Billing 代码骨架，无整页 paywall 模板。
@@ -83,4 +83,4 @@
 
 ## 交接
 
-剩余缺口已不是「缺内容」，而是「缺本机环境（JDK / 真机 / Play Console）」；电脑端执行队列与验收命令见 [handoff.md](handoff.md)，规则官方依据见 [official-refs.md](official-refs.md)。
+剩余缺口已不是「缺内容」，而是「缺本机环境（JDK / 真机 / Play Console）」；路线图与待补数据见 [status.md](status.md)，规则官方依据见 [official-refs.md](official-refs.md)。

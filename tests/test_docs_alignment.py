@@ -20,7 +20,7 @@ RULES_JSON = ROOT / "rules" / "play-preflight-rules.json"
 PREFLIGHT_MD = REF_DIR / "preflight.md"
 SKILL_MD = SKILL_DIR / "SKILL.md"
 README_MD = ROOT / "README.md"
-HANDOFF_MD = ROOT / "docs" / "handoff.md"
+STATUS_MD = ROOT / "docs" / "status.md"
 DESIGN_MD = REF_DIR / "design.md"
 STYLES_DIR = ROOT / "styles"
 
@@ -104,26 +104,26 @@ class RepoLayoutTest(unittest.TestCase):
 
 
 OFFICIAL_REFS_MD = ROOT / "docs" / "official-refs.md"
-HANDOFF_MD = ROOT / "docs" / "handoff.md"
-NEW_DOCS = ("handoff.md", "official-refs.md", "perf-baseline.md", "aso-experiments.md")
+STATUS_MD = ROOT / "docs" / "status.md"
+NEW_DOCS = ("status.md", "official-refs.md", "perf-baseline.md", "aso-experiments.md")
 RULE_ID = re.compile(r"PLAY-[A-Z]\d{2}")
 URL_IN_REF = re.compile(r"https://[^\s)>\]]+")
 
 
-class HandoffAndReferencesTest(unittest.TestCase):
+class StatusAndReferencesTest(unittest.TestCase):
     def test_new_docs_exist_and_not_empty(self) -> None:
         for name in NEW_DOCS:
             p = ROOT / "docs" / name
             self.assertTrue(p.is_file(), f"缺少文档：docs/{name}")
             self.assertGreater(len(p.read_text(encoding="utf-8")), 500, f"docs/{name} 内容过短")
 
-    def test_handoff_is_reachable_and_actionable(self) -> None:
-        """交接书必须能被电脑端直接照着做：含待办队列、验收命令、真机/编译锚点。"""
-        text = HANDOFF_MD.read_text(encoding="utf-8")
-        for needle in ("P0", "P1", "scripts/fps-collect.sh", "docs/perf-baseline.md", "python3 -m unittest"):
-            self.assertIn(needle, text, f"handoff.md 缺少：{needle}")
+    def test_status_doc_is_reachable_and_actionable(self) -> None:
+        """状态文档必须让新使用者判断现状：含已验证/未验证口径、待补数据锚点与自测命令。"""
+        text = STATUS_MD.read_text(encoding="utf-8")
+        for needle in ("已验证", "尚未验证", "scripts/fps-collect.sh", "perf-baseline.md", "python3 -m unittest"):
+            self.assertIn(needle, text, f"status.md 缺少：{needle}")
         readme = README_MD.read_text(encoding="utf-8")
-        self.assertIn("docs/handoff.md", readme, "README 未链接交接书")
+        self.assertIn("docs/status.md", readme, "README 未链接状态文档")
 
     def test_official_refs_cover_all_rules(self) -> None:
         """30 条规则的官方依据必须覆盖全，且每条要么有 URL，要么显式标注无公开条目。"""
@@ -147,13 +147,13 @@ class HandoffAndReferencesTest(unittest.TestCase):
         needles = {
             SKILL_MD: f"{count} 套内置风格",
             README_MD: f"{count} 套内置风格",
-            HANDOFF_MD: f"{count} 套原创风格",
+            STATUS_MD: f"{count} 套原创风格",
             DESIGN_MD: f"{count} 套风格",
         }
         for path, needle in needles.items():
             self.assertIn(needle, path.read_text(encoding="utf-8"), f"{path.name} 未同步为 {count} 套")
         # 明确禁止残留旧计数口径
-        for path in (SKILL_MD, README_MD, HANDOFF_MD):
+        for path in (SKILL_MD, README_MD, STATUS_MD):
             self.assertNotIn("8 套内置风格", path.read_text(encoding="utf-8"), f"{path.name} 残留旧计数")
 
 

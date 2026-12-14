@@ -4,7 +4,7 @@
 
 给 AI 编码代理用的**安卓应用作战手册 + 命令行工具**：设计 token、Compose 主题生成、品牌色生成、动效映射、付费墙、商店页 ASO、市场调研、上架预检、推广视频，七轨一套。内容同时整合了 nowinandroid / compose-samples / animation-samples / material-color-utilities 的安卓真实做法。
 
-按「设计 / 动效 / 付费墙 / 商店页 / 市场数据 / 上架预检 / 推广视频」分轨组织，内容、规则与工具全部按安卓技术栈重写，不搬运任何第三方文章、设计文件、截图与数据集。整合来源见 [docs/samples-map.md](docs/samples-map.md)，与 iOS 侧同类项目的方法边界见 [docs/ios-reuse.md](docs/ios-reuse.md)，逐轨差距见 [docs/parity.md](docs/parity.md)，许可与免责见 [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)。**从手机或别的机器接手的电脑端 agent 先读 [docs/handoff.md](docs/handoff.md)**：编译、真机帧率、Play 实验这些必须用电脑做的活都在那排好了。
+按「设计 / 动效 / 付费墙 / 商店页 / 市场数据 / 上架预检 / 推广视频」分轨组织，内容、规则与工具全部按安卓技术栈重写，不搬运任何第三方文章、设计文件、截图与数据集。整合来源见 [docs/samples-map.md](docs/samples-map.md)，与 iOS 侧同类项目的方法边界见 [docs/ios-reuse.md](docs/ios-reuse.md)，逐轨差距见 [docs/parity.md](docs/parity.md)，许可与免责见 [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md)。**项目当前状态、已验证项与待补数据见 [docs/status.md](docs/status.md)**。
 
 ## 设计原则：安卓原生、独立成文
 
@@ -80,7 +80,7 @@ android-stack/
 │   ├── ios-reuse.md        # iOS 可复用说明：逐轨映射、数值对照、决策树
 │   ├── samples-map.md      # 安卓同类项目整合地图：来源、许可、改写落点
 │   ├── parity.md           # 七轨对照：iOS 有 / 安卓等价 / 本仓库覆盖 / 缺口
-│   ├── handoff.md          # 交接书：现状、环境差异、电脑端待办队列、验收命令
+│   ├── status.md           # 项目状态与路线图：已验证 / 待验证 / 下一步
 │   ├── official-refs.md    # 30 条规则 → 官方依据 URL + 本机核对状态码 + 日期
 │   ├── perf-baseline.md    # 真机帧率实测协议 + 基线表（待电脑端填）
 │   ├── aso-experiments.md  # Play 商店页 A/B 实验模板（截图顺序/变体/样本量/判定）
@@ -171,9 +171,9 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 | `palette --contrast` | 6 个正文对全部 ≥4.5（light onSurface/surface 16.20） |
 | `palette --style-out` → `compose-theme` | coverage full，生成 Theme.kt |
 | `docs/official-refs.md` 30 条官方链接 | 2026-12-13 本机能直连时 curl 全部 200；但 `developer.android.com` 在部分网络/地区不可达（同日晚些时候本机复测该域返回 000），返回 000 属网络问题，可换 `support.google.com`/代理复核，规则以 Play Console 实时提示为准 |
-| `docs/handoff.md` | 电脑端接手队列 P0–P4 + 验收命令，README 已链接 |
+| `docs/status.md` | 项目状态、已验证项、待补数据与路线图，README 已链接 |
 | `bash scripts/fps-collect.sh --help` / 无 adb 时 | 帮助可读；无 adb 退出码 3、stderr 提示（预期行为） |
-| `docs/perf-baseline.md` / `docs/aso-experiments.md` | 协议与模板就绪；实测数值与 Play 数据待电脑端填（`docs/handoff.md` P1/P2） |
+| `docs/perf-baseline.md` / `docs/aso-experiments.md` | 协议与模板就绪；实测数值与 Play 数据待补（路线图见 `docs/status.md`） |
 | 全仓库 markdown 链接 | 0 broken（含 docs/ 与 references/） |
 
 ## 现状与局限（2026-12-13 复核）
@@ -188,7 +188,7 @@ python3 scripts/play-preflight <project> --json      # exit 0/1/2/3
 
 - 不搬运 stringers.io 的付费数据、文章、截图、814 条视频素材；不调用其私有 API。
 - 不内置 300 套设计（版权 + 散文格式无法机械转写），内置 12 套原创种子 + 转换器 + 任意品牌色生成器。
-- Kotlin 编译：**12 套 Theme.kt 全部验证通过**——`scripts/compile-themes` 把每一套生成物塞进隔离 Compose 工程逐套真编译，并接入 CI `theme-compile` job 每次 push 复跑（日志与 job summary 公开）；负对照注入坏 Kotlin 后编译确实失败，证明链路真的执行。`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/handoff.md](docs/handoff.md)。
+- Kotlin 编译：**12 套 Theme.kt 全部验证通过**——`scripts/compile-themes` 把每一套生成物塞进隔离 Compose 工程逐套真编译，并接入 CI `theme-compile` job 每次 push 复跑（日志与 job summary 公开）；负对照注入坏 Kotlin 后编译确实失败，证明链路真的执行。`references/` 里主题结构类片段已标注为同批次验证，motion/Flow 片段仍未单独编译。真机帧率基线、Play 实验数据仍待补齐——统一排进 [docs/status.md](docs/status.md)。
 - kotlin-footguns 为 GPL-3.0，只作选题思路参考，未复制其正文；若你自行搬用其内容，需遵守 GPL-3.0。
 - 不做实时榜单承诺；市场数据必须现场采集并注明日期。
 - 规则是 Play 公开政策的工程化摘要，不是法律意见，提交前以 Play Console 实时提示为准。
