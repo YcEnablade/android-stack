@@ -201,10 +201,24 @@ results="$WORK/results.tsv"
 
 compile_once() {          # $1=log, 其余为 gradle 参数
   local log="$1"; shift
-  ( cd "$PROJ" && "$GRADLE_BIN" :app:compileDebugKotlin --rerun-tasks --console=plain "$@" ) > "$log" 2>&1
-  local rc=$?
-  local errs
-  errs=$(grep -c '^e: ' "$log" 2>/dev/null || true)
+  local rc=1 errs=0 attempt=1 infra=0
+  while :; do
+    # --no-daemon：CI/容器里 Gradle daemon 偶发启动崩溃会污染 stderr 的 e: 计数
+    ( cd "$PROJ" && "$GRADLE_BIN" :app:compileDebugKotlin --rerun-tasks --console=plain --no-daemon "$@" ) > "$log" 2>&1
+    rc=$?
+    # 只把 Kotlin 真实报错（`e: file:...`）计入，daemon/基础设施消息不算编译失败
+    errs=$(grep -cE '^e: file:' "$log" 2>/dev/null || true)
+    infra=$(grep -cE '^e: (The daemon|Unable to start the daemon|Could not connect to the Gradle daemon)' "$log" 2>/dev/null || true)
+    if [[ "$rc" != "0" && "${errs:-0}" == "0" ]]; then
+      errs=$(grep -c '^e: ' "$log" 2>/dev/null || true)
+    fi
+    if [[ "$rc" == "0" && "${infra:-0}" -gt 0 && $attempt -lt 2 ]]; then
+      attempt=$((attempt + 1))
+      echo "  （Gradle daemon 启动异常，重试一次：$(basename "$log")）" >&2
+      continue
+    fi
+    break
+  done
   echo "${rc:-1} ${errs:-0}"
 }
 
